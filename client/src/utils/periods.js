@@ -1,11 +1,29 @@
+import { useAuthStore } from '@/store/authStore';
+
 /** Date periods shared by the report viewer and statements (company FY aware). */
 
+/**
+ * "Now" as a calendar date in the company's time zone (e.g. India): past
+ * midnight IST it is already the next day, whatever the browser's clock says.
+ */
+const companyNow = () => {
+  const now = new Date();
+  try {
+    const tz = useAuthStore.getState().company?.timezone;
+    if (!tz) return now;
+    const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(now).split('-').map(Number);
+    return new Date(y, m - 1, d);
+  } catch {
+    return now;
+  }
+};
+
 export const firstOfMonth = () => {
-  const d = new Date();
+  const d = companyNow();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 };
 export const todayKey = () => {
-  const d = new Date();
+  const d = companyNow();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
@@ -17,7 +35,7 @@ export const ymd = (x) =>
  * one back five years (the company's FY start - April in India), then Custom.
  */
 export const periodOptions = (startMonth = 4) => {
-  const d = new Date();
+  const d = companyNow();
   const m = Number(startMonth) || 4;
   const fy = d.getMonth() + 1 >= m ? d.getFullYear() : d.getFullYear() - 1;
   const fyLabel = (y) => (m === 1 ? `FY ${y}` : `FY ${y}-${String(y + 1).slice(-2)}`);

@@ -39,6 +39,14 @@ import { cn } from '@/utils/cn';
 const KIND = {
   customer: { label: 'Customer', list: '/app/customers', listLabel: 'Customers' },
   supplier: { label: 'Supplier', list: '/app/suppliers', listLabel: 'Suppliers' },
+  employee: { label: 'Employee', list: '/app/expenses', listLabel: 'Expense Claims' },
+};
+
+/** Debit / credit labels and the WhatsApp summary lines, per kind of party. */
+const COLUMNS = {
+  customer: { debit: 'Debit (invoices)', credit: 'Credit (receipts, credit notes)', up: 'Invoices', down: 'Payments and credits' },
+  supplier: { debit: 'Debit (payments, returns)', credit: 'Credit (bills)', up: 'Bills', down: 'Payments and returns' },
+  employee: { debit: 'Debit (paid, cash short)', credit: 'Credit (approved claims)', up: 'Approved claims', down: 'Paid and cash short' },
 };
 
 const sideOf = (kind, amount) => {
@@ -205,8 +213,8 @@ export default function PartyLedger() {
       '',
       `Your account with ${company?.name || 'us'} for ${formatDate(period.from)} to ${formatDate(period.to)}:`,
       `Opening balance: ${withSide(ledger.opening)}`,
-      `${kind === 'customer' ? 'Invoices' : 'Bills'}: ${money(kind === 'customer' ? ledger.totals.debit : ledger.totals.credit)}`,
-      `${kind === 'customer' ? 'Payments and credits' : 'Payments and returns'}: ${money(kind === 'customer' ? ledger.totals.credit : ledger.totals.debit)}`,
+      `${(COLUMNS[kind] || COLUMNS.supplier).up}: ${money(kind === 'customer' ? ledger.totals.debit : ledger.totals.credit)}`,
+      `${(COLUMNS[kind] || COLUMNS.supplier).down}: ${money(kind === 'customer' ? ledger.totals.credit : ledger.totals.debit)}`,
       `Closing balance: ${withSide(ledger.closing)}`,
       ...(confirm
         ? ['', 'Please confirm this balance, or send us your statement if it does not agree.']
@@ -326,14 +334,8 @@ export default function PartyLedger() {
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {[
             ['Opening', withSide(ledger.opening)],
-            [
-              kind === 'customer' ? 'Debit (invoices)' : 'Debit (payments, returns)',
-              money(ledger.totals.debit),
-            ],
-            [
-              kind === 'customer' ? 'Credit (receipts, credit notes)' : 'Credit (bills)',
-              money(ledger.totals.credit),
-            ],
+            [(COLUMNS[kind] || COLUMNS.supplier).debit, money(ledger.totals.debit)],
+            [(COLUMNS[kind] || COLUMNS.supplier).credit, money(ledger.totals.credit)],
             ['Closing', withSide(ledger.closing)],
           ].map(([label, value], i) => (
             <div
@@ -350,6 +352,15 @@ export default function PartyLedger() {
             </div>
           ))}
         </div>
+      )}
+      {kind === 'employee' && ledger && (
+        <p className={cn('rounded-lg px-3 py-2 text-sm', ledger.closing < 0 ? 'bg-warning/10' : 'bg-muted/50')}>
+          {Math.abs(ledger.closing) < 0.005
+            ? `Nothing due between ${ledger.party.name} and the company.`
+            : ledger.closing > 0
+              ? `The company owes ${ledger.party.name} ${money(ledger.closing)} (approved claims not paid yet).`
+              : `${ledger.party.name} owes the company ${money(ledger.closing)} (cash handed over short).`}
+        </p>
       )}
       {ledger?.advance > 0 && (
         <p className="text-xs text-muted-foreground">

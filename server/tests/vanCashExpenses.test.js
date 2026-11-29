@@ -131,6 +131,7 @@ describe('Expense paid from the van cash', () => {
     expect(fuel.status).toBe(201);
     expect(fuel.body.data).toMatchObject({ status: 'SUBMITTED', paidFromCash: true, vanDay: today(), hasReceipt: true, receiptName: 'fuel.pdf' });
     state.fuel = fuel.body.data.id;
+    state.fuelNo = fuel.body.data.expenseNo;
     // The manager can open the receipt of a claim in their view.
     expect((await call(state.mona).get(`/api/v1/field-force/expenses/receipts/${state.receipt}`)).status).toBe(200);
 
@@ -186,5 +187,33 @@ describe('Expense paid from the van cash', () => {
     // Settled with the cashout: never paid twice.
     const food = await inTenant(() => Expense.findById(state.food).lean());
     expect(food.status).toBe('REJECTED');
+  });
+});
+
+describe('Salesman ledger', () => {
+  test('approved claims, their payment and cash short of a cashout, with a running balance', async () => {
+    // A normal claim: approved, not paid yet -> we owe Vik.
+    const vik = call(state.vik);
+    const food = await vik.post('/api/v1/field-force/expenses', { category: 'FOOD', amount: 150, submit: true });
+    expect((await call(state.mona).post(`/api/v1/field-force/expenses/${food.body.data.id}/approve`, {})).status).toBe(200);
+
+    const res = await vik.get(`/api/v1/ledgers/employee/${state.vikId}`);
+    expect(res.status).toBe(200);
+    const { rows, closing, party } = res.body.data;
+    expect(party.name).toBe('Vik Van');
+    const fuel = rows.filter((r) => r.no === state.fuelNo);
+    expect(fuel.map((r) => r.type)).toEqual(['Expense approved', 'Expense paid']);
+    expect(fuel[0].credit).toBe(300);
+    expect(fuel[1]).toMatchObject({ debit: 300, narration: `Kept out of the van cash of ${today()}` });
+    expect(rows.find((r) => r.type === 'Cash short')).toMatchObject({ debit: 200, no: `Cashout ${today()}` });
+    expect(rows.find((r) => r.no === food.body.data.expenseNo)).toMatchObject({ type: 'Expense approved', credit: 150 });
+    // Owed to Vik 150 for food, owed by Vik 200 cash short: Vik owes 50.
+    expect(closing).toBe(-50);
+  });
+
+  test('only the person, or an approver over them, can see it', async () => {
+    expect((await call(state.pia).get(`/api/v1/ledgers/employee/${state.vikId}`)).status).toBe(403);
+    expect((await call(state.mona).get(`/api/v1/ledgers/employee/${state.vikId}`)).status).toBe(200);
+    expect((await call(state.admin).get(`/api/v1/ledgers/employee/${state.vikId}/pdf`)).status).toBe(200);
   });
 });

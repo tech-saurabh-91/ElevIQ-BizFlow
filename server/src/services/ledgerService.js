@@ -9,6 +9,9 @@ import SupplierPayment from '../models/SupplierPayment.js';
 import PurchaseReturn from '../models/PurchaseReturn.js';
 import Customer from '../models/Customer.js';
 import Supplier from '../models/Supplier.js';
+import User from '../models/User.js';
+import Expense from '../models/Expense.js';
+import VanDayClose from '../models/VanDayClose.js';
 import { NotFoundError } from '../utils/errors.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 
@@ -29,6 +32,10 @@ import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
  *   an invoice is an advance: shown on the receipt's line, not in the balance.
  * Supplier: bills raise what we owe (credit); payments and returns lower it
  *   (debit).
+ * Employee (salesman): an approved expense claim raises what we owe them
+ *   (credit); paying it - in cash, by bank, or by keeping it out of the van's
+ *   collection - lowers it (debit). A van cashout handed over short is owed by
+ *   them (debit); one handed over in excess is owed to them (credit).
  */
 
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
@@ -147,9 +154,86 @@ export const SUPPLIER_LEGS = [
   },
 ];
 
+/** Approved amount of a claim (the claimed amount when approved in full). */
+const claimValue = { $cond: [{ $gt: ['$approvedAmount', 0] }, '$approvedAmount', '$amount'] };
+const claimAmount = (d) => (Number(d.approvedAmount) > 0 ? d.approvedAmount : d.amount);
+const categoryText = (c) => String(c || '').charAt(0) + String(c || '').slice(1).toLowerCase();
+
+export const EMPLOYEE_LEGS = [
+  {
+    key: 'claims',
+    type: 'Expense approved',
+    Model: Expense,
+    match: { status: { $in: ['APPROVED', 'PAID'] } },
+    date: 'approvedAt',
+    party: 'claimant',
+    value: claimValue,
+    sign: 1,
+    select: 'expenseNo approvedAt amount approvedAmount category description paidFromCash vanDay createdAt',
+    row: (d) => ({
+      no: d.expenseNo,
+      amount: claimAmount(d),
+      narration: [categoryText(d.category), d.description, Number(d.approvedAmount) > 0 && d.approvedAmount < d.amount ? `claimed ${Number(d.amount).toFixed(2)}` : '']
+        .filter(Boolean)
+        .join(' · '),
+    }),
+  },
+  {
+    key: 'paid',
+    type: 'Expense paid',
+    Model: Expense,
+    match: { status: 'PAID' },
+    date: 'paidAt',
+    party: 'claimant',
+    value: claimValue,
+    sign: -1,
+    select: 'expenseNo paidAt amount approvedAmount paymentMode paymentReference paidFromCash vanDay createdAt',
+    row: (d) => ({
+      no: d.expenseNo,
+      amount: claimAmount(d),
+      narration: d.paidFromCash
+        ? `Kept out of the van cash of ${d.vanDay}`
+        : [modeText(d.paymentMode), d.paymentReference].filter(Boolean).join(' · '),
+    }),
+  },
+  {
+    key: 'short',
+    type: 'Cash short',
+    Model: VanDayClose,
+    match: { status: 'APPROVED', cashVariance: { $lt: 0 } },
+    date: 'closedAt',
+    party: 'executive',
+    value: { $multiply: ['$cashVariance', -1] },
+    sign: -1,
+    select: 'day closedAt cashVariance cashExpected cashDeposited createdAt',
+    row: (d) => ({
+      no: `Cashout ${d.day}`,
+      amount: -d.cashVariance,
+      narration: `Handed over ${Number(d.cashDeposited || 0).toFixed(2)} of ${Number(d.cashExpected || 0).toFixed(2)} due`,
+    }),
+  },
+  {
+    key: 'excess',
+    type: 'Cash excess',
+    Model: VanDayClose,
+    match: { status: 'APPROVED', cashVariance: { $gt: 0 } },
+    date: 'closedAt',
+    party: 'executive',
+    value: '$cashVariance',
+    sign: 1,
+    select: 'day closedAt cashVariance cashExpected cashDeposited createdAt',
+    row: (d) => ({
+      no: `Cashout ${d.day}`,
+      amount: d.cashVariance,
+      narration: `Handed over ${Number(d.cashDeposited || 0).toFixed(2)} against ${Number(d.cashExpected || 0).toFixed(2)} due`,
+    }),
+  },
+];
+
 export const KINDS = {
   customer: { Party: Customer, legs: CUSTOMER_LEGS, label: 'Customer' },
   supplier: { Party: Supplier, legs: SUPPLIER_LEGS, label: 'Supplier' },
+  employee: { Party: User, legs: EMPLOYEE_LEGS, label: 'Employee' },
 };
 
 /** Inclusive company-local period; default: this financial year to today. */
@@ -185,14 +269,14 @@ export const buildLedger = async ({
   if (!party) throw new NotFoundError(`${label} not found`);
   const period = periodOf({ from, to }, { tz, startMonth });
   const { start, end } = period;
-  const base = { companyId: oid(companyId), isDeleted: { $ne: true }, [legs[0].party]: party._id };
+  const base = { companyId: oid(companyId), isDeleted: { $ne: true } };
 
   // ---- opening: the master's own opening balance + every document before the period
   const createdAt = new Date(party.createdAt);
   let opening = createdAt < start ? Number(party.openingBalance || 0) : 0;
   for (const leg of legs) {
     const [sum] = await leg.Model.aggregate([
-      { $match: { ...base, ...leg.match, [leg.date]: { $lt: start } } },
+      { $match: { ...base, [leg.party]: party._id, ...leg.match, [leg.date]: { $lt: start } } },
       { $group: { _id: null, v: { $sum: leg.value } } },
     ]);
     opening += leg.sign * Number(sum?.v || 0);
@@ -215,7 +299,7 @@ export const buildLedger = async ({
   }
   for (const leg of legs) {
     const docs = await leg.Model.find({
-      [legs[0].party]: party._id,
+      [leg.party]: party._id,
       ...leg.match,
       [leg.date]: { $gte: start, $lt: end },
     })
@@ -276,6 +360,7 @@ export const buildLedger = async ({
       phone: party.phone || '',
       email: party.email || '',
       gstin: party.gstin || '',
+      role: party.role || '',
       address: party.address || {},
       outstanding: r2(party.outstanding),
     },
@@ -295,4 +380,4 @@ export const sideOf = (kind, amount) => {
   return owedToUs ? 'Dr' : 'Cr';
 };
 
-export default { buildLedger, periodOf, sideOf, CUSTOMER_LEGS, SUPPLIER_LEGS, KINDS };
+export default { buildLedger, periodOf, sideOf, CUSTOMER_LEGS, SUPPLIER_LEGS, EMPLOYEE_LEGS, KINDS };

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import {
   ArrowDown,
   ArrowUp,
   Banknote,
+  BookOpen,
   CheckCircle2,
   Download,
   MoreHorizontal,
@@ -332,7 +333,8 @@ export default function Expenses() {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { can } = usePermissions();
-  const { company } = useAuth();
+  const { company, user } = useAuth();
+  const navigate = useNavigate();
 
   const searchParam = params.get('search') || '';
   const status = params.get('status') || '';
@@ -550,6 +552,12 @@ export default function Expenses() {
         breadcrumbs={[{ label: 'Workspace', to: '/app' }, { label: 'Expense Claims' }]}
         actions={
           <>
+            {user?.id && (
+              <Button variant="outline" onClick={() => navigate(`/app/ledger/employee/${user.id}`)}>
+                <BookOpen className="h-4 w-4" />
+                My ledger
+              </Button>
+            )}
             {can('fieldforce.expenses.view') && (
               <Button variant="outline" onClick={downloadXlsx}>
                 <Download className="h-4 w-4" />
@@ -847,6 +855,16 @@ export default function Expenses() {
                                 }}
                               >
                                 <RotateCcw className="h-4 w-4" /> Reopen
+                              </DropdownMenuItem>
+                            )}
+                            {(row.claimant?.id || row.claimant) && (can('fieldforce.expenses.approve') || String(row.claimant?.id || row.claimant) === String(user?.id)) && (
+                              <DropdownMenuItem
+                                onClick={() => {
+                                  close();
+                                  navigate(`/app/ledger/employee/${row.claimant?.id || row.claimant}`);
+                                }}
+                              >
+                                <BookOpen className="h-4 w-4" /> {row.claimantName ? `${row.claimantName}'s ledger` : 'Claimant ledger'}
                               </DropdownMenuItem>
                             )}
                             {isDraft && can('fieldforce.expenses.manage') && (

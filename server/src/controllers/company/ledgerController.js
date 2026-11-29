@@ -69,7 +69,7 @@ export const pdf = asyncHandler(async (req, res) => {
   const company = req.company || {};
   const loc = await pdfLocale(settings, company);
   const { kind, party } = ledger;
-  const who = kind === 'customer' ? 'Customer' : 'Supplier';
+  const who = { customer: 'Customer', supplier: 'Supplier', employee: 'Employee' }[kind] || 'Party';
   const closingText = withSide(kind, ledger.closing);
   const asOn = dmy(ledger.period.to);
 
@@ -274,7 +274,7 @@ export const email = asyncHandler(async (req, res) => {
     });
   audit(req, {
     action: AUDIT_ACTIONS.EXPORT,
-    entityType: ledger.kind === 'customer' ? 'Customer' : 'Supplier',
+    entityType: { customer: 'Customer', supplier: 'Supplier', employee: 'User' }[ledger.kind] || 'Party',
     entityId: ledger.party.id,
     entityLabel: ledger.party.name,
     description: `${label} (${ledger.period.from} to ${ledger.period.to}) emailed to ${recipients.join(', ')}`,
