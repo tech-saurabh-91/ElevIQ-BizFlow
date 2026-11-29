@@ -29,6 +29,7 @@ const router = Router();
 router.get('/mine', ctrl.mine);
 router.get('/stock-query', ctrl.stockQuery);
 router.get('/day-closes', ctrl.allDayCloses);
+router.get('/day-closes/:closeId', validate({ params: z.object({ closeId: objectIdSchema }) }), ctrl.dayCloseDetail);
 router.post('/day-closes/:closeId/approve', validate({ params: z.object({ closeId: objectIdSchema }) }), ctrl.approveDayClose);
 router.post(
   '/day-closes/:closeId/reject',

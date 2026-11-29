@@ -1,0 +1,190 @@
+import { boot, shutdown, clearDb } from './helpers.js';
+
+/**
+ * A van executive pays a spend out of the day's collection:
+ *   hand-over = cash collected - expenses paid from it.
+ * The day cashout cannot be approved while such an expense waits for a
+ * decision; approved ones are then marked paid, a rejected one is owed back.
+ * Receipts (photo / PDF) are kept in the database.
+ */
+
+let request;
+const PASSWORD = 'VanCash#Pass1234';
+const TZ = 'Asia/Kolkata';
+const state = {};
+const as = (token) => ({ Authorization: `Bearer ${token}` });
+const call = (token) => ({
+  get: (url, query) => request.get(url).query(query || {}).set(as(token)),
+  post: (url, body = {}) => request.post(url).set(as(token)).send(body),
+});
+const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+let runWithContext;
+let Payment;
+let Expense;
+const inTenant = (fn) => runWithContext({ scope: 'company', companyId: state.companyId }, fn);
+
+// Cash the van executive collected today.
+const collect = (amount) =>
+  inTenant(() =>
+    Payment.create({
+      customerId: state.customer,
+      amount,
+      mode: 'CASH',
+      status: 'RECEIVED',
+      paymentDate: new Date(),
+      collectedBy: state.vikId,
+    })
+  );
+
+beforeAll(async () => {
+  const { app } = await boot();
+  request = (await import('supertest')).default(app);
+  const Company = (await import('../src/models/Company.js')).default;
+  const Setting = (await import('../src/models/Setting.js')).default;
+  const User = (await import('../src/models/User.js')).default;
+  Payment = (await import('../src/models/Payment.js')).default;
+  Expense = (await import('../src/models/Expense.js')).default;
+  ({ runWithContext } = await import('../src/middlewares/tenantContext.js'));
+  await clearDb();
+  await (await import('../src/services/locationService.js')).seedLocations();
+
+  const company = await Company.create({
+    code: 'VCASH',
+    slug: 'vcash',
+    businessName: 'Van Cash Co',
+    status: 'ACTIVE',
+    subscriptionEnd: new Date(Date.now() + 365 * 86400000),
+    timezone: TZ,
+    address: { city: 'Pune', state: 'Maharashtra', country: 'India' },
+  });
+  state.companyId = String(company._id);
+  await inTenant(async () => {
+    const settings = await Setting.forCompany(company._id);
+    settings.set({ 'invoice.rounding': 'NONE' });
+    await settings.save();
+    await User.create({ companyId: company._id, name: 'Admin', email: 'admin@vc.test', password: PASSWORD, role: 'COMPANY_ADMIN' });
+    state.vikId = String((await User.create({ companyId: company._id, name: 'Vik Van', email: 'vik@vc.test', password: PASSWORD, role: 'SALESMAN', salesType: 'VAN_SALE' }))._id);
+    // Mona manages Vik's team.
+    await User.create({ companyId: company._id, name: 'Mona', email: 'mona@vc.test', password: PASSWORD, role: 'MANAGER', teamMembers: [state.vikId] });
+    await User.create({ companyId: company._id, name: 'Pia', email: 'pia@vc.test', password: PASSWORD, role: 'SALESMAN', salesType: 'PRESALE' });
+  });
+  const login = async (id) => (await request.post('/api/auth/login').send({ identifier: id, password: PASSWORD })).body.data.accessToken;
+  for (const who of ['admin', 'mona', 'vik', 'pia']) state[who] = await login(`${who}@vc.test`);
+  const admin = call(state.admin);
+  state.main = (await admin.post('/api/v1/warehouses', { name: 'Main', code: 'MAIN', type: 'MAIN' })).body.data.id;
+  state.van = (await admin.post('/api/v1/warehouses', { name: 'Van 1', code: 'VAN1', type: 'VAN', parent: state.main, vehicleNumber: 'MH12AB0001' })).body.data.id;
+  await admin.post(`/api/v1/warehouses/${state.van}/assignments`, { executive: state.vikId });
+  state.customer = (await admin.post('/api/v1/customers', { name: 'Corner Shop', phone: '+91 90000 66666', address: { country: 'India', state: 'Maharashtra', city: 'Pune' } })).body.data.id;
+});
+
+afterAll(async () => {
+  await shutdown();
+});
+
+describe('Receipt files', () => {
+  test('a photo or PDF is stored and only its people can open it', async () => {
+    const pdf = Buffer.from('%PDF-1.4\n% fuel bill\n');
+    const up = await request
+      .post('/api/v1/field-force/expenses/receipts')
+      .set(as(state.vik))
+      .attach('file', pdf, { filename: 'fuel.pdf', contentType: 'application/pdf' });
+    expect(up.status).toBe(201);
+    state.receipt = up.body.data.id;
+
+    const bad = await request
+      .post('/api/v1/field-force/expenses/receipts')
+      .set(as(state.vik))
+      .attach('file', Buffer.from('x'), { filename: 'a.txt', contentType: 'text/plain' });
+    expect(bad.status).toBe(400);
+
+    const own = await call(state.vik).get(`/api/v1/field-force/expenses/receipts/${state.receipt}`);
+    expect(own.status).toBe(200);
+    expect(own.headers['content-type']).toMatch(/application\/pdf/);
+    // Another salesman cannot see it (not theirs, not on a claim they can see).
+    expect((await call(state.pia).get(`/api/v1/field-force/expenses/receipts/${state.receipt}`)).status).toBe(400);
+  });
+});
+
+describe('Expense paid from the van cash', () => {
+  test('needs a van, today\'s cash, and is sent for approval at once', async () => {
+    const pia = call(state.pia);
+    const noVan = await pia.post('/api/v1/field-force/expenses', { category: 'FOOD', amount: 50, paidFromCash: true, submit: true });
+    expect(noVan.body.code).toBe('NOT_ON_VAN');
+
+    const vik = call(state.vik);
+    const noCash = await vik.post('/api/v1/field-force/expenses', { category: 'FUEL', amount: 300, paidFromCash: true, submit: true });
+    expect(noCash.body.code).toBe('NOT_ENOUGH_CASH');
+
+    await collect(1000);
+    const draft = await vik.post('/api/v1/field-force/expenses', { category: 'FUEL', amount: 300, paidFromCash: true });
+    expect(draft.status).toBe(400);
+
+    const fuel = await vik.post('/api/v1/field-force/expenses', {
+      category: 'FUEL',
+      amount: 300,
+      paidFromCash: true,
+      submit: true,
+      receiptFile: state.receipt,
+      fromPlace: 'Office',
+      toPlace: 'Hadapsar market',
+    });
+    expect(fuel.status).toBe(201);
+    expect(fuel.body.data).toMatchObject({ status: 'SUBMITTED', paidFromCash: true, vanDay: today(), hasReceipt: true, receiptName: 'fuel.pdf' });
+    state.fuel = fuel.body.data.id;
+    // The manager can open the receipt of a claim in their view.
+    expect((await call(state.mona).get(`/api/v1/field-force/expenses/receipts/${state.receipt}`)).status).toBe(200);
+
+    const food = await vik.post('/api/v1/field-force/expenses', { category: 'FOOD', amount: 200, paidFromCash: true, submit: true });
+    state.food = food.body.data.id;
+    // 1000 collected, 500 already used: 600 more is too much.
+    const tooMuch = await vik.post('/api/v1/field-force/expenses', { category: 'OTHER', amount: 600, paidFromCash: true, submit: true });
+    expect(tooMuch.body.code).toBe('NOT_ENOUGH_CASH');
+    expect(tooMuch.body.message).toMatch(/500\.00 of today's cash/);
+  });
+
+  test('the cashout deducts them and waits for the expense decisions', async () => {
+    const vik = call(state.vik);
+    // The day's cashout comes after marking in.
+    expect((await vik.post('/api/v1/field-force/attendance/check-in', { location: { lat: 18.5204, lng: 73.8567 } })).status).toBe(200);
+    const preview = (await vik.get(`/api/v1/vans/${state.van}/day-close`)).body.data;
+    expect(preview).toMatchObject({ cashCollected: 1000, cashExpenses: 500, cashExpected: 500, pendingExpenses: 2 });
+
+    const sent = await vik.post(`/api/v1/vans/${state.van}/day-close`, { date: today(), cashDeposited: 500 });
+    expect(sent.status).toBe(201);
+    expect(sent.body.data).toMatchObject({ status: 'SUBMITTED', cashCollected: 1000, cashExpenses: 500, cashExpected: 500, cashVariance: 0 });
+    state.close = sent.body.data.id;
+
+    // No more claims from today's cash once it is sent.
+    const late = await vik.post('/api/v1/field-force/expenses', { category: 'FOOD', amount: 10, paidFromCash: true, submit: true });
+    expect(late.body.code).toBe('DAY_ALREADY_CLOSED');
+
+    const mona = call(state.mona);
+    const blocked = await mona.post(`/api/v1/vans/day-closes/${state.close}/approve`);
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.code).toBe('EXPENSES_PENDING');
+
+    const detail = await mona.get(`/api/v1/vans/day-closes/${state.close}`);
+    expect(detail.body.data.pendingExpenses).toBe(2);
+    expect(detail.body.meta).toMatchObject({ canApprove: true, canApproveExpenses: true });
+  });
+
+  test('approved stays deducted and is paid; rejected is owed in the hand-over', async () => {
+    const mona = call(state.mona);
+    expect((await mona.post(`/api/v1/field-force/expenses/${state.fuel}/approve`, {})).status).toBe(200);
+    expect((await mona.post(`/api/v1/field-force/expenses/${state.food}/reject`, { reason: 'No bill for lunch' })).status).toBe(200);
+
+    const detail = (await mona.get(`/api/v1/vans/day-closes/${state.close}`)).body.data;
+    // 1000 - 300 approved = 700 to hand over; 500 was given, so 200 short.
+    expect(detail).toMatchObject({ pendingExpenses: 0, cashExpenses: 300, cashExpected: 700, cashVariance: -200 });
+
+    const ok = await mona.post(`/api/v1/vans/day-closes/${state.close}/approve`);
+    expect(ok.status).toBe(200);
+    expect(ok.body.data).toMatchObject({ status: 'APPROVED', cashExpected: 700, cashVariance: -200 });
+
+    const fuel = (await mona.get(`/api/v1/field-force/expenses/${state.fuel}`)).body.data;
+    expect(fuel).toMatchObject({ status: 'PAID', paymentMode: 'CASH', paymentReference: `Van VAN1 cash ${today()}` });
+    // Settled with the cashout: never paid twice.
+    const food = await inTenant(() => Expense.findById(state.food).lean());
+    expect(food.status).toBe('REJECTED');
+  });
+});

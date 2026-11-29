@@ -83,5 +83,20 @@ export const backupUpload = multer({
   },
 });
 
+/**
+ * A receipt photo or PDF kept in memory, then saved in the database. The cap
+ * stays under the serverless request limit (~4.5 MB); photos are shrunk in
+ * the browser first, so they are usually a few hundred KB.
+ */
+export const RECEIPT_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+export const receiptUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 4 * 1024 * 1024, files: 1 },
+  fileFilter(_req, file, cb) {
+    if (RECEIPT_MIME.includes(file.mimetype)) return cb(null, true);
+    return cb(new BadRequestError('Attach a photo (JPG, PNG, WEBP) or a PDF of the bill', 'INVALID_FILE_TYPE'));
+  },
+});
+
 export { uploadRoot };
 export default upload;

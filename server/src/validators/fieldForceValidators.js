@@ -180,6 +180,7 @@ export const expenseCreateSchema = z.object({
   description: softString(500),
   customer: refId,
   visit: refId,
+  receiptFile: refId,
   receiptUrl: softString(500),
   fromPlace: softString(120),
   toPlace: softString(120),
@@ -187,6 +188,8 @@ export const expenseCreateSchema = z.object({
   notes: softString(1000),
   /** Submit for approval right away instead of saving a draft. */
   submit: z.boolean().optional(),
+  /** Van executive: paid out of today's collected cash (settled in the day cashout). */
+  paidFromCash: z.boolean().optional(),
 });
 
 export const expenseUpdateSchema = z
@@ -197,6 +200,7 @@ export const expenseUpdateSchema = z
     description: softString(500),
     customer: refId,
     visit: refId,
+    receiptFile: refId,
     receiptUrl: softString(500),
     fromPlace: softString(120),
     toPlace: softString(120),

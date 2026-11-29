@@ -14,8 +14,9 @@ import { ErrorAlert } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { useLookups } from '@/hooks/useLookups';
 import { useAuth } from '@/hooks/useAuth';
+import { useAuthStore } from '@/store/authStore';
 import { describeQty, unitOf, unitOptions } from '@/utils/units';
-import { formatDate, formatMoney, formatNumber } from '@/utils/format';
+import { formatDate, formatMoney, formatNumber, titleCase } from '@/utils/format';
 import { cn } from '@/utils/cn';
 
 /**
@@ -23,7 +24,15 @@ import { cn } from '@/utils/cn';
  * end-of-day settlement (stock count + cash).
  */
 
-const today = () => new Date().toLocaleDateString('en-CA');
+// The business day is the company's (e.g. India), not the browser's clock.
+const today = () => {
+  const tz = useAuthStore.getState().company?.timezone;
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz || undefined }).format(new Date());
+  } catch {
+    return new Date().toLocaleDateString('en-CA');
+  }
+};
 const qtyLabel = (qty, row) => (row?.packUnits?.length ? describeQty(qty, row) : `${formatNumber(qty)} ${row?.unit || ''}`);
 
 /** Current van stock as a compact table. */
@@ -58,6 +67,51 @@ export function VanStockTable({ rows = [] }) {
 }
 
 /** Lines entered in any unit; sent to the server in base units. */
+const EXP_TONE = { SUBMITTED: 'warning', APPROVED: 'success', PAID: 'success', REJECTED: 'destructive' };
+const EXP_LABEL = { SUBMITTED: 'Waiting approval', APPROVED: 'Approved', PAID: 'Paid', REJECTED: 'Rejected - hand it over' };
+
+/**
+ * The day's cash: what was collected, the expenses paid out of it, and what
+ * is left to hand over. A rejected expense is not taken off (it is owed).
+ */
+export function CashBreakdown({ data, currency, children }) {
+  const money = (v) => formatMoney(v, currency);
+  const expenses = data?.expenses || [];
+  if (!expenses.length) return null;
+  return (
+    <div className="rounded-lg border text-sm">
+      <div className="flex justify-between gap-3 px-3 py-2">
+        <span>Cash collected</span>
+        <span className="tabular-nums">{money(data.cashCollected ?? data.cashExpected)}</span>
+      </div>
+      <div className="border-t px-3 py-2">
+        <p className="mb-1 text-muted-foreground">Expenses paid from this cash</p>
+        <ul className="space-y-1.5">
+          {expenses.map((e) => (
+            <li key={e.id || e.expense} className="flex flex-wrap items-center justify-between gap-2">
+              <span className="min-w-0">
+                <span className="font-medium">{e.expenseNo}</span> · {titleCase(e.category || '')}
+                {e.description ? <span className="text-muted-foreground"> · {e.description}</span> : null}
+                <Badge tone={EXP_TONE[e.status] || 'muted'} className="ml-2">
+                  {EXP_LABEL[e.status] || e.status}
+                </Badge>
+              </span>
+              <span className="flex items-center gap-2">
+                {children?.(e)}
+                <span className={cn('tabular-nums', !e.deducted && 'text-muted-foreground line-through')}>− {money(e.amount)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div className="flex justify-between gap-3 border-t bg-muted/40 px-3 py-2 font-semibold">
+        <span>To hand over</span>
+        <span className="tabular-nums">{money(data.cashExpected)}</span>
+      </div>
+    </div>
+  );
+}
+
 function MoveLines({ lines, setLines, products }) {
   const byId = (id) => products.find((p) => p.id === id);
   const update = (i, patch) => setLines((all) => all.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -358,7 +412,9 @@ export function DayCloseDialog({ van, onClose }) {
                     : `${date} is closed by ${closed.closedBy?.name || '—'}.`}
                 </p>
                 <p className="mt-1 text-muted-foreground">
-                  Stock difference {formatNumber(closed.stockVarianceQty)} · cash expected {formatMoney(closed.cashExpected, company?.currency)}, deposited{' '}
+                  Stock difference {formatNumber(closed.stockVarianceQty)}
+                  {closed.cashExpenses ? ` · collected ${formatMoney(closed.cashCollected, company?.currency)} less expenses ${formatMoney(closed.cashExpenses, company?.currency)}` : ''} · cash
+                  to hand over {formatMoney(closed.cashExpected, company?.currency)}, handed over{' '}
                   {formatMoney(closed.cashDeposited, company?.currency)}
                   {closed.notes ? ` · ${closed.notes}` : ''}
                 </p>
@@ -417,11 +473,18 @@ export function DayCloseDialog({ van, onClose }) {
                     </tbody>
                   </table>
                 </div>
+                <CashBreakdown data={data} currency={company?.currency} />
+                {data.pendingExpenses > 0 && (
+                  <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs">
+                    {data.pendingExpenses} expense(s) still wait for approval. The manager decides them before approving this cashout; if one is
+                    rejected, that amount is added back to the cash you owe.
+                  </p>
+                )}
                 <div className="grid gap-4 sm:grid-cols-3">
-                  <Field label="Cash collected (system)" hint={`${data.payments} cash receipt(s)`}>
-                    <Input value={formatMoney(data.cashExpected, company?.currency)} readOnly className="bg-muted/50" />
+                  <Field label="Cash to hand over" hint={`${data.payments} cash receipt(s)${data.cashExpenses ? ' less expenses' : ''}`}>
+                    <Input value={formatMoney(data.cashExpected, company?.currency)} readOnly className="bg-muted/50 font-semibold" />
                   </Field>
-                  <Field label="Cash deposited" error={error?.errors?.find((e) => e.field === 'body.cashDeposited')?.message}>
+                  <Field label="Cash handed over" error={error?.errors?.find((e) => e.field === 'body.cashDeposited')?.message}>
                     <Input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value.replace(/[^\d.]/g, ''))} />
                   </Field>
                   <Field label="Cash difference">

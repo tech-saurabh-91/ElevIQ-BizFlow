@@ -7,6 +7,10 @@ import Expense from '../../models/Expense.js';
 import User from '../../models/User.js';
 import Customer from '../../models/Customer.js';
 import Setting from '../../models/Setting.js';
+import Attachment from '../../models/Attachment.js';
+import Payment from '../../models/Payment.js';
+import VanDayClose from '../../models/VanDayClose.js';
+import { activeVanOf } from '../../services/vanService.js';
 
 import { success, created, paginated } from '../../utils/apiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
@@ -163,6 +167,102 @@ export const stats = asyncHandler(async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Receipt files (photo or PDF of the bill, kept in the database)
+// ---------------------------------------------------------------------------
+
+/** POST /field-force/expenses/receipts (multipart "file") -> { id, name, mime, size } */
+export const uploadReceipt = asyncHandler(async (req, res) => {
+  if (!req.file?.buffer?.length) throw new BadRequestError('Choose the bill photo or PDF', 'FILE_REQUIRED');
+  const doc = await Attachment.create({
+    kind: 'EXPENSE_RECEIPT',
+    filename: String(req.file.originalname || 'receipt').slice(0, 200),
+    mime: req.file.mimetype,
+    size: req.file.size,
+    data: req.file.buffer,
+    uploadedBy: req.user.id,
+  });
+  return created(res, {
+    message: 'Receipt attached',
+    data: { id: String(doc._id), name: doc.filename, mime: doc.mime, size: doc.size },
+  });
+});
+
+/** GET /field-force/expenses/receipts/:id - the file itself (same people who can see the claim). */
+export const receiptFile = asyncHandler(async (req, res) => {
+  const file = await Attachment.findById(req.params.id).select('+data');
+  if (!file) throw new BadRequestError('Receipt not found', 'NOT_FOUND');
+  const mine = String(file.uploadedBy || '') === String(req.user.id);
+  if (!mine) {
+    const visible = await Expense.exists({ receiptFile: file._id, ...scopeFilter(req) });
+    if (!visible) throw new BadRequestError('Receipt not found', 'NOT_FOUND');
+  }
+  res.setHeader('Content-Type', file.mime);
+  res.setHeader('Content-Length', String(file.data.length));
+  res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(file.filename)}"`);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  return res.send(file.data);
+});
+
+/** A receipt id from the form, checked to exist in this company. */
+const receiptOf = async (id) => {
+  const ref = refOrNull(id);
+  if (!ref) return null;
+  const file = await Attachment.findById(ref).lean();
+  if (!file) throw new BadRequestError('The attached receipt was not found - attach it again', 'INVALID_REFERENCE');
+  return file;
+};
+
+const setReceipt = (doc, file) => {
+  doc.receiptFile = file?._id || null;
+  doc.receiptName = file?.filename || '';
+  doc.receiptMime = file?.mime || '';
+  doc.hasReceipt = Boolean(doc.receiptFile || doc.receiptUrl);
+};
+
+/** Statuses whose amount is taken out of the van's cash (rejected ones are not). */
+export const CASH_DEDUCTED = [EXPENSE_STATUS.SUBMITTED, EXPENSE_STATUS.APPROVED, EXPENSE_STATUS.PAID];
+
+/**
+ * A van executive paying a spend out of today's collection: they must be on a
+ * van, the day's cashout must not be sent yet, and the cash in hand (cash
+ * collected today less claims already paid from it) must cover the amount.
+ */
+/** Today's van cash of an executive (null when not on a van). */
+const vanCashState = async (req, userId) => {
+  const active = await activeVanOf(userId);
+  if (!active) return null;
+  const { key: day, today, tomorrow } = companyToday(tzOf(req));
+  const [closed, cash, used] = await Promise.all([
+    VanDayClose.findOne({ warehouse: active.van._id, day, status: { $in: ['SUBMITTED', 'APPROVED'] } }).lean(),
+    Payment.find({ collectedBy: userId, mode: 'CASH', status: 'RECEIVED', paymentDate: { $gte: today, $lt: tomorrow } }).select('amount').lean(),
+    Expense.find({ paidFromCash: true, van: active.van._id, vanDay: day, status: { $in: CASH_DEDUCTED } }).select('amount approvedAmount status').lean(),
+  ]);
+  const collected = round2(cash.reduce((t, p) => t + Number(p.amount || 0), 0));
+  const spent = round2(used.reduce((t, e) => t + Number(e.status === EXPENSE_STATUS.SUBMITTED ? e.amount : e.approvedAmount ?? e.amount), 0));
+  return { van: active.van, day, closed: Boolean(closed), collected, spent, inHand: round2(collected - spent) };
+};
+
+const assertVanCash = async (req, claimant, amount) => {
+  const state = await vanCashState(req, claimant._id);
+  if (!state) {
+    throw new BadRequestError("Only a van executive on duty can pay an expense from the day's collection", 'NOT_ON_VAN');
+  }
+  const { van, day, collected, spent, inHand } = state;
+  if (state.closed) {
+    throw new ConflictError(`Today's cashout for ${van.code} is already sent - claim this expense normally`, 'DAY_ALREADY_CLOSED');
+  }
+  if (amount > inHand) {
+    throw new BadRequestError(
+      inHand > 0
+        ? `Only ${inHand.toFixed(2)} of today's cash is in hand (collected ${collected.toFixed(2)}${spent ? `, ${spent.toFixed(2)} already used for expenses` : ''}). Claim the rest normally.`
+        : 'No cash collected today to pay this from - claim it normally',
+      'NOT_ENOUGH_CASH'
+    );
+  }
+  return { van, day };
+};
+
+// ---------------------------------------------------------------------------
 // CRUD (drafts only)
 // ---------------------------------------------------------------------------
 
@@ -176,6 +276,15 @@ export const create = asyncHandler(async (req, res) => {
   if (!claimant) throw new BadRequestError('Claimant not found', 'INVALID_REFERENCE');
 
   const customer = refOrNull(payload.customer) ? await Customer.findById(payload.customer) : null;
+  const receipt = await receiptOf(payload.receiptFile);
+
+  let vanCash = null;
+  if (payload.paidFromCash) {
+    if (!payload.submit) {
+      throw new BadRequestError("An expense paid from the day's cash is sent for approval straight away - submit it", 'VALIDATION_ERROR');
+    }
+    vanCash = await assertVanCash(req, claimant, round2(payload.amount));
+  }
 
   const doc = new Expense({
     claimant: claimant._id,
@@ -194,11 +303,17 @@ export const create = asyncHandler(async (req, res) => {
     toPlace: payload.toPlace || '',
     distanceKm: Number(payload.distanceKm || 0),
     notes: payload.notes || '',
+    paidFromCash: Boolean(vanCash),
+    van: vanCash?.van._id || null,
+    vanDay: vanCash?.day || '',
     status: EXPENSE_STATUS.DRAFT,
     statusHistory: [],
     source: 'WEB',
   });
 
+  // Paid from the van's cash: it happened today.
+  if (vanCash) doc.expenseDate = new Date();
+  setReceipt(doc, receipt);
   pushHistory(doc, EXPENSE_STATUS.DRAFT, req, `Created for ${claimant.name}`);
   doc.expenseNo = await nextExpenseNumber(req.companyId, settings, doc.expenseDate);
   await doc.save();
@@ -214,7 +329,7 @@ export const create = asyncHandler(async (req, res) => {
 
   let message = 'Expense saved as draft';
   if (payload.submit) {
-    await submitDoc(req, doc, 'Submitted on create');
+    await submitDoc(req, doc, vanCash ? `Paid from ${vanCash.van.code} cash of ${vanCash.day}` : 'Submitted on create');
     message = 'Expense submitted';
   }
 
@@ -239,6 +354,7 @@ export const update = asyncHandler(async (req, res) => {
     doc.receiptUrl = payload.receiptUrl;
     doc.hasReceipt = Boolean(payload.receiptUrl);
   }
+  if (payload.receiptFile !== undefined) setReceipt(doc, await receiptOf(payload.receiptFile));
   if (payload.fromPlace !== undefined) doc.fromPlace = payload.fromPlace;
   if (payload.toPlace !== undefined) doc.toPlace = payload.toPlace;
   if (payload.distanceKm !== undefined) doc.distanceKm = Number(payload.distanceKm || 0);
@@ -384,6 +500,10 @@ export const reject = asyncHandler(async (req, res) => {
     throw new ConflictError('Only submitted expenses can be rejected', 'EXPENSE_NOT_SUBMITTED');
   }
   const reason = req.body?.reason || '';
+  if (doc.paidFromCash) {
+    const closed = await VanDayClose.findOne({ warehouse: doc.van, day: doc.vanDay, status: 'APPROVED' }).lean();
+    if (closed) throw new ConflictError("That day's cashout is already approved", 'CASHOUT_LOCKED');
+  }
 
   doc.status = EXPENSE_STATUS.REJECTED;
   doc.rejectedBy = req.user.id;
@@ -394,7 +514,7 @@ export const reject = asyncHandler(async (req, res) => {
   await notifyUsers([doc.claimant], {
     type: 'EXPENSE_REJECTED',
     title: `Expense ${labelOf(doc)} rejected`,
-    body: reason,
+    body: doc.paidFromCash ? `${reason} - hand this ${Number(doc.amount || 0).toFixed(2)} over with the day's cash.` : reason,
     link: '/app/expenses',
     entityType: 'Expense',
     entityId: doc._id,
@@ -418,6 +538,9 @@ export const markPaid = asyncHandler(async (req, res) => {
   const doc = await loadExpense(req, req.params.id);
   if (doc.status !== EXPENSE_STATUS.APPROVED) {
     throw new ConflictError('Only approved expenses can be marked as paid', 'EXPENSE_NOT_APPROVED');
+  }
+  if (doc.paidFromCash) {
+    throw new ConflictError("This was paid from the van's cash - it is settled when that day's cashout is approved", 'PAID_FROM_CASH');
   }
 
   doc.status = EXPENSE_STATUS.PAID;
@@ -451,6 +574,10 @@ export const reopen = asyncHandler(async (req, res) => {
 
   const before = doc.status;
   doc.status = EXPENSE_STATUS.DRAFT;
+  // A rejected van-cash claim was handed back in cash: reworked, it is a normal claim.
+  doc.paidFromCash = false;
+  doc.van = null;
+  doc.vanDay = '';
   pushHistory(doc, EXPENSE_STATUS.DRAFT, req, req.body?.note || 'Reopened for rework');
   await doc.save();
 
@@ -577,6 +704,11 @@ export const formOptions = asyncHandler(async (req, res) => {
       customers: customers.map((c) => ({ ...c, id: String(c._id) })),
       users: teammates.map((u) => ({ ...u, id: String(u._id) })),
       statusList: EXPENSE_STATUS_LIST,
+      // The signed-in van executive's cash today (to pay an expense from it).
+      vanCash: await (async () => {
+        const v = await vanCashState(req, req.user.id);
+        return v ? { van: { id: String(v.van._id), code: v.van.code, name: v.van.name }, day: v.day, closed: v.closed, collected: v.collected, spent: v.spent, inHand: v.inHand } : null;
+      })(),
     },
   });
 });
@@ -601,4 +733,6 @@ export default {
   reopen,
   exportXlsx,
   formOptions,
+  uploadReceipt,
+  receiptFile,
 };

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { Check, X } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
 
 import api, { apiError } from '@/api/client';
 import { useAuth } from '@/hooks/useAuth';
@@ -15,6 +15,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { LoadingState } from '@/components/ui/misc';
 import { formatDate, formatMoney, formatNumber } from '@/utils/format';
 import { cn } from '@/utils/cn';
+import { CashBreakdown } from '@/components/company/VanPanels';
+import { ReceiptButton } from '@/components/company/expense-receipt';
 
 /**
  * Day cashouts: each van executive's end-of-day count and cash, waiting for a
@@ -25,18 +27,46 @@ import { cn } from '@/utils/cn';
 const TONE = { SUBMITTED: 'warning', APPROVED: 'success', REJECTED: 'destructive' };
 const LABEL = { SUBMITTED: 'Waiting approval', APPROVED: 'Approved', REJECTED: 'Rejected' };
 
-function CashoutDialog({ row, canApprove, onClose }) {
+function CashoutDialog({ row: listRow, canApprove, onClose }) {
   const queryClient = useQueryClient();
   const { company } = useAuth();
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState('');
+  const [rejecting, setRejecting] = useState(null); // expense being rejected
+  const [expReason, setExpReason] = useState('');
+  // The live cashout: deciding its expenses changes the cash to hand over.
+  const detailKey = ['company', 'day-cashouts', 'detail', listRow.id];
+  const { data: detail } = useQuery({
+    queryKey: detailKey,
+    queryFn: async () => (await api.get(`/v1/vans/day-closes/${listRow.id}`)).data,
+  });
+  const row = detail?.data || listRow;
+  const canApproveExpenses = Boolean(detail?.meta?.canApproveExpenses);
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['company', 'day-cashouts'] });
+    queryClient.invalidateQueries({ queryKey: ['company', 'expenses'] });
+  };
   const act = async (kind) => {
     setBusy(kind);
     try {
       await api.post(`/v1/vans/day-closes/${row.id}/${kind}`, kind === 'reject' ? { reason } : {});
       toast.success(kind === 'approve' ? 'Day cashout approved' : 'Day cashout rejected');
-      queryClient.invalidateQueries({ queryKey: ['company', 'day-cashouts'] });
+      refresh();
       onClose();
+    } catch (err) {
+      toast.error(apiError(err).message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const decide = async (expense, kind) => {
+    setBusy(`${kind}-${expense.id}`);
+    try {
+      await api.post(`/v1/field-force/expenses/${expense.id}/${kind}`, kind === 'reject' ? { reason: expReason } : {});
+      toast.success(kind === 'approve' ? `${expense.expenseNo} approved` : `${expense.expenseNo} rejected`);
+      setRejecting(null);
+      setExpReason('');
+      refresh();
     } catch (err) {
       toast.error(apiError(err).message);
     } finally {
@@ -45,6 +75,7 @@ function CashoutDialog({ row, canApprove, onClose }) {
   };
   const money = (v) => formatMoney(v, company?.currency);
   const pending = row.status === 'SUBMITTED' && canApprove;
+  const waiting = pending ? Number(row.pendingExpenses || 0) : 0;
   return (
     <Dialog
       open
@@ -62,7 +93,7 @@ function CashoutDialog({ row, canApprove, onClose }) {
               <Button variant="destructive" onClick={() => act('reject')} loading={busy === 'reject'} disabled={reason.trim().length < 3}>
                 <X className="h-4 w-4" /> Reject
               </Button>
-              <Button onClick={() => act('approve')} loading={busy === 'approve'}>
+              <Button onClick={() => act('approve')} loading={busy === 'approve'} disabled={waiting > 0}>
                 <Check className="h-4 w-4" /> Approve
               </Button>
             </>
@@ -71,9 +102,49 @@ function CashoutDialog({ row, canApprove, onClose }) {
       }
     >
       <div className="space-y-4">
+        {waiting > 0 && (
+          <div className="flex items-start gap-2 rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <p>
+              <span className="font-medium">First approve or reject the {waiting} expense(s) below.</span> They were paid from this cash, so the amount to
+              hand over depends on them: approved stays deducted, rejected is added back to what the executive owes.
+              {!canApproveExpenses && ' You cannot approve expenses - ask someone who can.'}
+            </p>
+          </div>
+        )}
+        <CashBreakdown data={row} currency={company?.currency}>
+          {(e) => (
+            <>
+              <ReceiptButton expense={e} className="h-7 px-2 text-xs" />
+              {pending && canApproveExpenses && e.status === 'SUBMITTED' && (
+                <>
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => decide(e, 'approve')} loading={busy === `approve-${e.id}`}>
+                    <Check className="h-3.5 w-3.5" /> Approve
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-destructive" onClick={() => setRejecting(e)}>
+                    <X className="h-3.5 w-3.5" /> Reject
+                  </Button>
+                </>
+              )}
+            </>
+          )}
+        </CashBreakdown>
+        {rejecting && (
+          <div className="flex flex-wrap items-end gap-2 rounded-lg border p-3">
+            <Field label={`Why reject ${rejecting.expenseNo}?`} className="min-w-[14rem] flex-1">
+              <Input value={expReason} onChange={(e) => setExpReason(e.target.value)} placeholder="e.g. No bill for this" autoFocus />
+            </Field>
+            <Button variant="outline" onClick={() => setRejecting(null)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={() => decide(rejecting, 'reject')} disabled={expReason.trim().length < 3} loading={busy === `reject-${rejecting.id}`}>
+              Reject expense
+            </Button>
+          </div>
+        )}
         <div className="grid gap-3 sm:grid-cols-3">
           <div className="rounded-lg border p-3">
-            <p className="text-xs text-muted-foreground">Cash expected</p>
+            <p className="text-xs text-muted-foreground">Cash to hand over</p>
             <p className="font-semibold tabular-nums">{money(row.cashExpected)}</p>
           </div>
           <div className="rounded-lg border p-3">
@@ -176,6 +247,7 @@ export default function DayCashouts() {
                     <span className="tabular-nums">Cash {formatMoney(r.cashDeposited, company?.currency)}</span>
                     {r.cashVariance ? <Badge tone="warning">Cash {formatMoney(r.cashVariance, company?.currency)}</Badge> : null}
                     {r.stockVarianceQty ? <Badge tone="warning">Stock {formatNumber(r.stockVarianceQty)}</Badge> : null}
+                    {r.expenses?.length ? <Badge tone="info">Expenses {formatMoney(r.expenses.reduce((t, e) => t + Number(e.amount || 0), 0), company?.currency)}</Badge> : null}
                     <Badge tone={TONE[r.status]}>{LABEL[r.status] || r.status}</Badge>
                   </div>
                 </button>

@@ -4,6 +4,7 @@ import * as exp from '../../controllers/company/expenseController.js';
 import * as tgt from '../../controllers/company/targetController.js';
 import { validate } from '../../middlewares/validate.js';
 import { authorize } from '../../middlewares/rbac.js';
+import { receiptUpload } from '../../middlewares/upload.js';
 import { idParamsSchema } from '../../validators/companyValidators.js';
 import {
   attendanceCheckInSchema,
@@ -118,6 +119,8 @@ expenses.get('/stats', authorize('fieldforce.expenses.view'), exp.stats);
 expenses.get('/form-options', authorize('fieldforce.expenses.view'), exp.formOptions);
 expenses.get('/export', authorize('fieldforce.expenses.view'), validate({ query: expenseListQuerySchema }), exp.exportXlsx);
 expenses.get('/', authorize('fieldforce.expenses.view'), validate({ query: expenseListQuerySchema }), exp.list);
+expenses.post('/receipts', authorize('fieldforce.expenses.manage'), receiptUpload.single('file'), exp.uploadReceipt);
+expenses.get('/receipts/:id', authorize('fieldforce.expenses.view'), validate({ params: idParamsSchema }), exp.receiptFile);
 expenses.post('/', authorize('fieldforce.expenses.manage'), validate({ body: expenseCreateSchema }), exp.create);
 
 expenses.get('/:id', authorize('fieldforce.expenses.view'), validate({ params: idParamsSchema }), exp.get);

@@ -51,11 +51,18 @@ import {
   expenseActionsFor,
 } from '@/components/company/fieldforce-shared';
 import { todayInput } from '@/components/company/form-utils';
+import { Checkbox } from '@/components/ui/checkbox';
+import { ReceiptButton, ReceiptPicker } from '@/components/company/expense-receipt';
 
 const STATUS_OPTIONS = ['', ...EXPENSE_STATUSES];
 const CATEGORY_OPTIONS = ['', ...EXPENSE_CATEGORIES];
 
 const PAYMENT_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'OTHER'];
+
+/** Spends that are about getting somewhere: they ask where from and to. */
+const TRAVEL_LIKE = ['TRAVEL', 'FUEL'];
+
+const Hint = ({ children }) => <p className="mt-1 text-xs text-muted-foreground">{children}</p>;
 
 /** Create / edit an expense claim. */
 function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
@@ -70,13 +77,14 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
     customer: '',
     fromPlace: '',
     toPlace: '',
-    distanceKm: '',
-    receiptUrl: '',
+    receipt: null,
     notes: '',
+    paidFromCash: false,
   });
 
   useEffect(() => {
     if (!open) return;
+    const file = initial?.receiptFile;
     setForm({
       expenseDate: initial?.expenseDate ? String(initial.expenseDate).slice(0, 10) : '',
       category: initial?.category || 'TRAVEL',
@@ -85,9 +93,9 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
       customer: initial?.customer?.id || initial?.customer || '',
       fromPlace: initial?.fromPlace || '',
       toPlace: initial?.toPlace || '',
-      distanceKm: initial?.distanceKm || '',
-      receiptUrl: initial?.receiptUrl || '',
+      receipt: file ? { id: file.id || file, name: initial?.receiptName || 'Bill', mime: initial?.receiptMime || '' } : null,
       notes: initial?.notes || '',
+      paidFromCash: false,
     });
   }, [open, initial]);
 
@@ -100,7 +108,7 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
       return body?.data;
     },
     enabled: open,
-    staleTime: 60_000,
+    staleTime: 30_000,
   });
 
   const mutation = useMutation({
@@ -115,6 +123,7 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
     onSuccess: (payload) => {
       toast.success(payload?.message || (mode === 'edit' ? 'Claim updated' : 'Claim saved as draft'));
       queryClient.invalidateQueries({ queryKey: ['company', 'expenses'] });
+      queryClient.invalidateQueries({ queryKey: ['company', 'vans'] });
       queryClient.invalidateQueries({ queryKey: ['company', 'dashboard'] });
       onSaved?.();
       onClose();
@@ -122,34 +131,44 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
     onError: (err) => toast.error(apiError(err).message),
   });
 
+  const money = (v) => formatMoney(v, company?.currency);
+  // A van executive on duty can pay this out of today's collection.
+  const vanCash = mode !== 'edit' && options?.vanCash && !options.vanCash.closed ? options.vanCash : null;
+  const fromCash = Boolean(vanCash && form.paidFromCash);
+  const travel = TRAVEL_LIKE.includes(form.category);
+  const overCash = fromCash && Number(form.amount || 0) > Number(vanCash.inHand || 0);
+
   const submit = (alsoSubmit) => {
     if (form.expenseDate && form.expenseDate > todayInput()) {
       toast.error('Expense date cannot be in the future');
       return;
     }
     const payload = { category: form.category, amount: Number(form.amount) };
-    if (form.expenseDate) payload.expenseDate = form.expenseDate;
+    if (form.expenseDate && !fromCash) payload.expenseDate = form.expenseDate;
     if (form.description.trim()) payload.description = form.description.trim();
     if (form.customer) payload.customer = form.customer;
-    if (form.fromPlace.trim()) payload.fromPlace = form.fromPlace.trim();
-    if (form.toPlace.trim()) payload.toPlace = form.toPlace.trim();
-    if (form.distanceKm !== '') payload.distanceKm = Number(form.distanceKm);
-    if (form.receiptUrl.trim()) payload.receiptUrl = form.receiptUrl.trim();
+    if (travel && form.fromPlace.trim()) payload.fromPlace = form.fromPlace.trim();
+    if (travel && form.toPlace.trim()) payload.toPlace = form.toPlace.trim();
+    if (form.receipt?.id) payload.receiptFile = form.receipt.id;
+    else if (mode === 'edit' && initial?.receiptFile) payload.receiptFile = '';
     if (form.notes.trim()) payload.notes = form.notes.trim();
-    if (alsoSubmit && mode !== 'edit') payload.submit = true;
+    if (fromCash) payload.paidFromCash = true;
+    if ((alsoSubmit || fromCash) && mode !== 'edit') payload.submit = true;
     mutation.mutate(payload);
   };
 
-  const canSubmit = Boolean(form.amount) && Number(form.amount) > 0;
-  const money = (v) =>
-    formatMoney(v, company?.currency, undefined, { decimals: 0 });
+  const canSubmit = Boolean(form.amount) && Number(form.amount) > 0 && !overCash;
 
   return (
     <Dialog
       open={open}
       onClose={onClose}
       title={mode === 'edit' ? 'Edit claim' : 'New expense claim'}
-      description="Log a field spend. Save as a draft, or submit it for approval straight away."
+      description={
+        fromCash
+          ? 'Paid from today’s collection: it goes for approval now and is settled in today’s day cashout.'
+          : 'Log a field spend. Save as a draft, or submit it for approval straight away.'
+      }
       size="md"
       dismissible={!mutation.isPending}
       footer={
@@ -157,24 +176,45 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
           <Button variant="outline" onClick={onClose} disabled={mutation.isPending}>
             Cancel
           </Button>
-          {mode !== 'edit' && (
-            <Button
-              variant="secondary"
-              onClick={() => submit(true)}
-              disabled={!canSubmit}
-              loading={mutation.isPending}
-            >
+          {fromCash ? (
+            <Button onClick={() => submit(true)} disabled={!canSubmit} loading={mutation.isPending}>
               <Send className="h-4 w-4" />
-              Save & submit
+              Submit for approval
             </Button>
+          ) : (
+            <>
+              {mode !== 'edit' && (
+                <Button variant="secondary" onClick={() => submit(true)} disabled={!canSubmit} loading={mutation.isPending}>
+                  <Send className="h-4 w-4" />
+                  Save & submit
+                </Button>
+              )}
+              <Button onClick={() => submit(false)} disabled={!canSubmit} loading={mutation.isPending}>
+                {mode === 'edit' ? 'Save changes' : 'Save draft'}
+              </Button>
+            </>
           )}
-          <Button onClick={() => submit(false)} disabled={!canSubmit} loading={mutation.isPending}>
-            {mode === 'edit' ? 'Save changes' : 'Save draft'}
-          </Button>
         </>
       }
     >
       <div className="grid gap-3 sm:grid-cols-2">
+        {vanCash && (
+          <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 sm:col-span-2">
+            <Checkbox
+              checked={form.paidFromCash}
+              onChange={(e) => set('paidFromCash', e.target.checked)}
+              label={`Paid from today's collection (${vanCash.van.code})`}
+              description={
+                vanCash.inHand > 0
+                  ? `Cash in hand ${money(vanCash.inHand)} (collected ${money(vanCash.collected)}${vanCash.spent ? `, ${money(vanCash.spent)} already spent` : ''}). It is taken out of today's day cashout - you hand over the rest.`
+                  : 'No cash collected today yet - collect first, or claim it normally.'
+              }
+              disabled={!(vanCash.inHand > 0)}
+            />
+            {overCash && <p className="mt-2 text-xs text-destructive">More than the cash in hand ({money(vanCash.inHand)}).</p>}
+          </div>
+        )}
+
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-date">
             Date
@@ -182,27 +222,26 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
           <Input
             id="exp-date"
             type="date"
-            value={form.expenseDate}
+            value={fromCash ? todayInput() : form.expenseDate}
             max={todayInput()}
+            disabled={fromCash}
             onChange={(e) => set('expenseDate', e.target.value)}
           />
+          <Hint>{fromCash ? 'Today - paid from today’s cash.' : 'The day you spent the money. Blank = today.'}</Hint>
         </div>
 
         <div>
           <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-category">
             Category <span className="text-destructive">*</span>
           </label>
-          <Select
-            id="exp-category"
-            value={form.category}
-            onChange={(e) => set('category', e.target.value)}
-          >
+          <Select id="exp-category" value={form.category} onChange={(e) => set('category', e.target.value)}>
             {EXPENSE_CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {categoryLabel(c)}
               </option>
             ))}
           </Select>
+          <Hint>Fuel / travel ask where you went; food, stay, phone do not.</Hint>
         </div>
 
         <div>
@@ -218,6 +257,7 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
             onChange={(e) => set('amount', e.target.value)}
             placeholder="0"
           />
+          <Hint>The total on the bill.</Hint>
         </div>
 
         <div>
@@ -232,68 +272,44 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
             placeholder="No customer"
             aria-label="Customer"
           />
+          <Hint>Only if you spent it for one shop.</Hint>
         </div>
 
         <div className="sm:col-span-2">
           <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-desc">
-            Description
+            What was it for?
           </label>
           <Input
             id="exp-desc"
             value={form.description}
             onChange={(e) => set('description', e.target.value)}
-            placeholder="What was this spend for?"
+            placeholder={travel ? 'e.g. Diesel for the Hadapsar beat' : 'e.g. Lunch on the Kothrud route'}
           />
         </div>
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-from">
-            From
-          </label>
-          <Input
-            id="exp-from"
-            value={form.fromPlace}
-            onChange={(e) => set('fromPlace', e.target.value)}
-            placeholder="Origin"
-          />
-        </div>
+        {travel && (
+          <>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-from">
+                From
+              </label>
+              <Input id="exp-from" value={form.fromPlace} onChange={(e) => set('fromPlace', e.target.value)} placeholder="e.g. Office / Main warehouse" />
+              <Hint>Where you started.</Hint>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-to">
+                To
+              </label>
+              <Input id="exp-to" value={form.toPlace} onChange={(e) => set('toPlace', e.target.value)} placeholder="e.g. Hadapsar market" />
+              <Hint>Where you went.</Hint>
+            </div>
+          </>
+        )}
 
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-to">
-            To
-          </label>
-          <Input
-            id="exp-to"
-            value={form.toPlace}
-            onChange={(e) => set('toPlace', e.target.value)}
-            placeholder="Destination"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-distance">
-            Distance (km)
-          </label>
-          <Input
-            id="exp-distance"
-            type="number"
-            min="0"
-            value={form.distanceKm}
-            onChange={(e) => set('distanceKm', e.target.value)}
-            placeholder="0"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium" htmlFor="exp-receipt">
-            Receipt URL
-          </label>
-          <Input
-            id="exp-receipt"
-            value={form.receiptUrl}
-            onChange={(e) => set('receiptUrl', e.target.value)}
-            placeholder="Link to the bill"
-          />
+        <div className="sm:col-span-2">
+          <span className="mb-1.5 block text-sm font-medium">Bill</span>
+          <ReceiptPicker value={form.receipt} onChange={(r) => set('receipt', r)} />
+          <Hint>Photo of the bill or a PDF. The approver opens it from the claim.</Hint>
         </div>
 
         <div className="sm:col-span-2">
@@ -307,15 +323,6 @@ function ExpenseForm({ open, mode, initial, onClose, onSaved }) {
             placeholder="Anything the approver should know"
           />
         </div>
-
-        {form.amount && (
-          <p className="text-xs text-muted-foreground sm:col-span-2">
-            Claiming {money(form.amount)}
-            {form.category === 'TRAVEL' && form.distanceKm
-              ? ` for ${form.distanceKm} km`
-              : ''}
-          </p>
-        )}
       </div>
     </Dialog>
   );
@@ -528,7 +535,8 @@ export default function Expenses() {
       render: (row) => (
         <div className="flex flex-wrap items-center gap-1">
           <StatusBadge status={row.status} />
-          {row.hasReceipt && <Badge tone="muted">Receipt</Badge>}
+          {row.paidFromCash && <Badge tone="info">From van cash</Badge>}
+          {row.hasReceipt && <ReceiptButton expense={row} className="h-6 px-2 text-xs" />}
         </div>
       ),
     },

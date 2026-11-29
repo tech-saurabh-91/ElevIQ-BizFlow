@@ -38,6 +38,26 @@ const vanDayCloseSchema = new mongoose.Schema(
     lines: { type: [lineSchema], default: [] },
     stockVarianceQty: { type: Number, default: 0 },
 
+    // Cash: collected - expenses paid from it = expected hand-over.
+    cashCollected: { type: Number, default: null },
+    cashExpenses: { type: Number, default: 0 },
+    expenses: {
+      type: [
+        new mongoose.Schema(
+          {
+            expense: { type: mongoose.Schema.Types.ObjectId, ref: 'Expense' },
+            expenseNo: { type: String, default: '' },
+            category: { type: String, default: '' },
+            description: { type: String, default: '' },
+            amount: { type: Number, default: 0 },
+            deducted: { type: Number, default: 0 },
+            status: { type: String, default: '' },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     cashExpected: { type: Number, default: 0 },
     cashDeposited: { type: Number, default: 0 },
     cashVariance: { type: Number, default: 0 },

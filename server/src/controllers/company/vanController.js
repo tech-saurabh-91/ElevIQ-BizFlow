@@ -1,4 +1,5 @@
 import VanDayClose from '../../models/VanDayClose.js';
+import Expense from '../../models/Expense.js';
 import { assertCanApprove } from '../../services/approvalGuard.js';
 import Warehouse from '../../models/Warehouse.js';
 import StockBalance from '../../models/StockBalance.js';
@@ -17,6 +18,7 @@ import { fieldDayState } from '../../services/fieldDayService.js';
 import {
   activeVanOf,
   assertDayClosed,
+  dayCash,
   daySummary,
   executiveOn,
   loadVan,
@@ -215,13 +217,51 @@ const bookVariances = async (req, van, doc) => {
   }
 };
 
+const snapshotOf = (cash) =>
+  cash.expenses.map((e) => ({ expense: e.id, expenseNo: e.expenseNo, category: e.category, description: e.description, amount: e.amount, deducted: e.deducted, status: e.status }));
+
+/** Cash of a cashout as it stands now: expense decisions change the hand-over. */
+const refreshCash = async (req, van, doc) => {
+  const cash = await dayCash(van, doc.day, { tz: tzOf(req.company), executiveId: doc.executive });
+  doc.cashCollected = cash.cashCollected;
+  doc.cashExpenses = cash.cashExpenses;
+  doc.cashExpected = cash.cashExpected;
+  doc.cashVariance = Math.round((Number(doc.cashDeposited || 0) - cash.cashExpected) * 100) / 100;
+  doc.payments = cash.payments;
+  doc.expenses = snapshotOf(cash);
+  return cash;
+};
+
+const pendingError = (cash) =>
+  new AppError(
+    `First approve or reject the ${cash.pendingExpenses} expense(s) paid from this day's cash - the cash to hand over depends on them.`,
+    { status: 409, code: 'EXPENSES_PENDING', details: { expenses: cash.expenses.filter((e) => e.status === 'SUBMITTED').map((e) => e.expenseNo) } }
+  );
+
 const approveCashout = async (req, van, doc) => {
+  const cash = await refreshCash(req, van, doc);
+  if (cash.pendingExpenses) throw pendingError(cash);
   await bookVariances(req, van, doc);
   doc.status = 'APPROVED';
   doc.approvedBy = req.user.id;
   doc.approvedAt = new Date();
   doc.rejectReason = '';
   await doc.save();
+  // The approved expenses were paid out of this cash: they are settled now.
+  const approved = cash.expenses.filter((e) => e.status === 'APPROVED').map((e) => e.id);
+  if (approved.length) {
+    const rows = await Expense.find({ _id: { $in: approved } });
+    for (const e of rows) {
+      e.status = 'PAID';
+      e.paidAt = new Date();
+      e.paidBy = req.user.id;
+      e.paymentMode = 'CASH';
+      e.paymentReference = `Van ${van.code} cash ${doc.day}`;
+      e.dayClose = doc._id;
+      e.statusHistory.push({ status: 'PAID', at: new Date(), by: req.user.id, byName: req.user.name, note: `Paid from ${van.code} cash, settled in the ${doc.day} cashout` });
+      await e.save();
+    }
+  }
 };
 
 /**
@@ -286,6 +326,9 @@ export const closeDay = asyncHandler(async (req, res) => {
     day,
     lines: lines.map(({ packUnits, ...l }) => l),
     stockVarianceQty: round3(withVariance.reduce((s, l) => s + l.variance, 0)),
+    cashCollected: summary.cashCollected,
+    cashExpenses: summary.cashExpenses,
+    expenses: snapshotOf(summary),
     cashExpected: summary.cashExpected,
     cashDeposited,
     cashVariance: Math.round((cashDeposited - summary.cashExpected) * 100) / 100,
@@ -304,13 +347,14 @@ export const closeDay = asyncHandler(async (req, res) => {
     doc = await VanDayClose.create(values);
   }
 
-  const selfApprove = can(req, 'vans.daycash.approve');
+  // Expenses paid from this cash still waiting for a decision keep it for a manager.
+  const selfApprove = can(req, 'vans.daycash.approve') && !summary.pendingExpenses;
   if (selfApprove) await approveCashout(req, van, doc);
   else {
     await notifyPermission(req.companyId, 'vans.daycash.approve', {
       type: 'APPROVAL_REQUIRED',
       title: `Day cashout ${van.code} ${day} needs approval`,
-      body: `${req.user.name} · cash ${cashDeposited} (expected ${summary.cashExpected})${withVariance.length ? ` · ${withVariance.length} stock difference(s)` : ''}`,
+      body: `${req.user.name} · cash ${cashDeposited} (expected ${summary.cashExpected})${summary.cashExpenses ? ` · ${summary.cashExpenses} spent on expenses` : ''}${summary.pendingExpenses ? ` · ${summary.pendingExpenses} expense(s) to approve first` : ''}${withVariance.length ? ` · ${withVariance.length} stock difference(s)` : ''}`,
       link: '/app/day-cashouts',
       entityType: 'VanDayClose',
       entityId: doc._id,
@@ -354,6 +398,44 @@ export const allDayCloses = asyncHandler(async (req, res) => {
     .populate('approvedBy', 'name')
     .lean();
   return res.json({ success: true, message: 'OK', data: rows.map(toPlain), meta: { canApprove } });
+});
+
+/**
+ * GET /vans/day-closes/:closeId - one cashout; while it waits for approval the
+ * cash is worked out again, since approving or rejecting its expenses changes
+ * what should be handed over.
+ */
+export const dayCloseDetail = asyncHandler(async (req, res) => {
+  const doc = await VanDayClose.findById(req.params.closeId);
+  if (!doc) throw new BadRequestError('Day cashout not found', 'NOT_FOUND');
+  const canApprove = can(req, 'vans.daycash.approve');
+  if (!canApprove && !can(req, 'inventory.view') && String(doc.executive) !== String(req.user.id)) {
+    throw new ForbiddenError('You cannot see this cashout', 'FORBIDDEN');
+  }
+  const van = await loadVan(String(doc.warehouse));
+  let expenses = doc.expenses || [];
+  let pendingExpenses = 0;
+  if (doc.status === 'SUBMITTED') {
+    const cash = await refreshCash(req, van, doc);
+    expenses = cash.expenses;
+    pendingExpenses = cash.pendingExpenses;
+  } else {
+    // Settled: show the frozen figures, with each claim's receipt.
+    const live = await dayCash(van, doc.day, { tz: tzOf(req.company), executiveId: doc.executive });
+    const byId = new Map(live.expenses.map((e) => [e.id, e]));
+    expenses = expenses.map((e) => ({ ...(byId.get(String(e.expense)) || {}), ...(e.toObject?.() || e), id: String(e.expense) }));
+  }
+  await doc.populate([
+    { path: 'warehouse', select: 'name code' },
+    { path: 'executive', select: 'name' },
+    { path: 'closedBy', select: 'name' },
+    { path: 'approvedBy', select: 'name' },
+  ]);
+  const plain = toPlain(doc);
+  return success(res, {
+    data: { ...plain, expenses, pendingExpenses },
+    meta: { canApprove, canApproveExpenses: can(req, 'fieldforce.expenses.approve') },
+  });
 });
 
 /** POST /vans/day-closes/:closeId/approve */
@@ -408,4 +490,4 @@ export const dayCloses = asyncHandler(async (req, res) => {
   return success(res, { data: rows.map(toPlain) });
 });
 
-export default { mine, stockQuery, stock, load, unload, dayClosePreview, closeDay, dayCloses, allDayCloses, approveDayClose, rejectDayClose };
+export default { mine, stockQuery, stock, load, unload, dayClosePreview, closeDay, dayCloses, allDayCloses, dayCloseDetail, approveDayClose, rejectDayClose };

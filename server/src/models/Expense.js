@@ -39,9 +39,24 @@ const expenseSchema = new mongoose.Schema(
     customerName: { type: String, default: '', trim: true },
     visit: { type: mongoose.Schema.Types.ObjectId, ref: 'Visit', default: null },
 
-    /** Receipt image / PDF path (uploaded via the uploads endpoint). */
+    /** Receipt photo / PDF kept in the database (Attachment). */
+    receiptFile: { type: mongoose.Schema.Types.ObjectId, ref: 'Attachment', default: null },
+    receiptName: { type: String, default: '', trim: true, maxlength: 200 },
+    receiptMime: { type: String, default: '', trim: true },
+    /** Older claims: a link to the bill. */
     receiptUrl: { type: String, default: '', trim: true },
     hasReceipt: { type: Boolean, default: false },
+
+    /**
+     * Van executives may pay a spend out of the cash they collected that day.
+     * The claim is then settled in that day's cashout: the hand-over is the
+     * cash collected less these claims, and approving the cashout marks the
+     * approved ones paid. A rejected one is not deducted (the cash is owed).
+     */
+    paidFromCash: { type: Boolean, default: false, index: true },
+    van: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse', default: null },
+    vanDay: { type: String, default: '' }, // YYYY-MM-DD, company time zone
+    dayClose: { type: mongoose.Schema.Types.ObjectId, ref: 'VanDayClose', default: null },
 
     /** Travel specifics (filled for TRAVEL/FUEL categories). */
     fromPlace: { type: String, default: '', trim: true, maxlength: 120 },
@@ -93,6 +108,7 @@ expenseSchema.index(
 expenseSchema.index({ companyId: 1, claimant: 1, expenseDate: -1 });
 expenseSchema.index({ companyId: 1, status: 1, expenseDate: -1 });
 expenseSchema.index({ companyId: 1, category: 1, expenseDate: -1 });
+expenseSchema.index({ companyId: 1, van: 1, vanDay: 1 });
 
 expenseSchema.plugin(tenantPlugin);
 

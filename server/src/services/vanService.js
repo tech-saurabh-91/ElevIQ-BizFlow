@@ -9,6 +9,7 @@ import StockMovement from '../models/StockMovement.js';
 import StockTransfer from '../models/StockTransfer.js';
 import Product from '../models/Product.js';
 import Payment from '../models/Payment.js';
+import Expense from '../models/Expense.js';
 import { AppError, BadRequestError } from '../utils/errors.js';
 import { MOVEMENT_TYPES, TRANSFER_STATUS } from '../config/constants.js';
 import { recordMovement, nextTransferNumber, assertWarehouseStock } from './inventoryService.js';
@@ -182,7 +183,21 @@ export const daySummary = async (van, day, { tz, executiveId }) => {
     .filter((l) => l.opening || l.loaded || l.sold || l.unloaded || l.adjusted || l.expected)
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  let cashExpected = 0;
+  return { lines: out, ...(await dayCash(van, day, { tz, executiveId })) };
+};
+
+/** What a van-cash expense takes out of the hand-over in its current state. */
+const deductedBy = (e) =>
+  e.status === 'SUBMITTED' ? Number(e.amount || 0) : ['APPROVED', 'PAID'].includes(e.status) ? Number(e.approvedAmount ?? e.amount ?? 0) : 0;
+
+/**
+ * The van's cash for a day: cash the executive collected, less the expenses
+ * paid out of it (pending or approved; a rejected one is owed back), is what
+ * they hand over.
+ */
+export const dayCash = async (van, day, { tz, executiveId }) => {
+  const { start, end } = dayBounds(day, tz);
+  let cashCollected = 0;
   let payments = 0;
   if (executiveId) {
     const cash = await Payment.find({
@@ -193,10 +208,37 @@ export const daySummary = async (van, day, { tz, executiveId }) => {
     })
       .select('amount')
       .lean();
-    cashExpected = round2(cash.reduce((s, p) => s + Number(p.amount || 0), 0));
+    cashCollected = round2(cash.reduce((s, p) => s + Number(p.amount || 0), 0));
     payments = cash.length;
   }
-  return { lines: out, cashExpected, payments };
+  const rows = await Expense.find({ paidFromCash: true, van: van._id, vanDay: day, status: { $ne: 'DRAFT' } })
+    .select('expenseNo category description amount approvedAmount status receiptFile receiptName receiptMime receiptUrl claimantName')
+    .sort({ createdAt: 1 })
+    .lean();
+  const expenses = rows.map((e) => ({
+    id: String(e._id),
+    expense: String(e._id),
+    expenseNo: e.expenseNo,
+    category: e.category,
+    description: e.description || '',
+    amount: round2(e.amount),
+    approvedAmount: e.approvedAmount ?? null,
+    deducted: round2(deductedBy(e)),
+    status: e.status,
+    receiptFile: e.receiptFile ? String(e.receiptFile) : null,
+    receiptName: e.receiptName || '',
+    receiptMime: e.receiptMime || '',
+    receiptUrl: e.receiptUrl || '',
+  }));
+  const cashExpenses = round2(expenses.reduce((t, e) => t + e.deducted, 0));
+  return {
+    cashCollected,
+    cashExpenses,
+    cashExpected: round2(cashCollected - cashExpenses),
+    payments,
+    expenses,
+    pendingExpenses: expenses.filter((e) => e.status === 'SUBMITTED').length,
+  };
 };
 
 /** Executive driving the van on a given day (spell covering that day). */

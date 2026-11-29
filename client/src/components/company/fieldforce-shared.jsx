@@ -182,7 +182,8 @@ export const expenseActionsFor = (expense, can) => {
   if (manage && status === 'DRAFT') out.push('submit', 'edit');
   if (manage && status === 'REJECTED') out.push('submit', 'edit');
   if (approve && status === 'SUBMITTED') out.push('approve', 'reject');
-  if (approve && status === 'APPROVED') out.push('pay');
+  // Paid from van cash: settled by that day's cashout, never paid again.
+  if (approve && status === 'APPROVED' && !expense.paidFromCash) out.push('pay');
   if (approve && status === 'PAID') out.push('reopen');
   return out;
 };
