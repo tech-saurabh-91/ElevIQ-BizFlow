@@ -217,3 +217,22 @@ describe('Salesman ledger', () => {
     expect((await call(state.admin).get(`/api/v1/ledgers/employee/${state.vikId}/pdf`)).status).toBe(200);
   });
 });
+
+describe('Salesman without a van', () => {
+  test('cannot make an invoice; the form says why', async () => {
+    const User = (await import('../src/models/User.js')).default;
+    await inTenant(() => User.create({ companyId: state.companyId, name: 'Ravi Both', email: 'ravi@vc.test', password: PASSWORD, role: 'SALESMAN', salesType: 'BOTH' }));
+    const ravi = (await request.post('/api/auth/login').send({ identifier: 'ravi@vc.test', password: PASSWORD })).body.data.accessToken;
+
+    await call(ravi).post('/api/v1/field-force/attendance/check-in', { location: { lat: 18.5204, lng: 73.8567 } });
+    const res = await call(ravi).post('/api/v1/invoices', { customerId: state.customer, items: [] });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('NO_VAN');
+    expect((await call(ravi).get('/api/v1/invoices/form-options')).body.data.noVan).toBe(true);
+    // The van executive is not stopped by it.
+    expect((await call(state.vik).get('/api/v1/invoices/form-options')).body.data.noVan).toBe(false);
+    // Orders are not about vans.
+    const order = await call(ravi).post('/api/v1/orders', { customerId: state.customer, items: [] });
+    expect(order.body.code).not.toBe('NO_VAN');
+  });
+});

@@ -22,7 +22,7 @@ import { success, created, paginated } from '../../utils/apiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
 import { listDocuments, searchRegex } from '../../utils/query.js';
 import { audit } from '../../middlewares/audit.js';
-import { AUDIT_ACTIONS, INVOICE_STATUS, INVOICE_STATUS_LIST, MOVEMENT_TYPES } from '../../config/constants.js';
+import { AUDIT_ACTIONS, COMPANY_ROLES, INVOICE_STATUS, INVOICE_STATUS_LIST, MOVEMENT_TYPES } from '../../config/constants.js';
 import { AppError, BadRequestError, ConflictError, ErrorCodes } from '../../utils/errors.js';
 import { toPlain, loadDoc, assertRef, refOrNull, dateOrNull, scopeIds } from './_helpers.js';
 import {
@@ -604,8 +604,24 @@ export const get = asyncHandler(async (req, res) => {
   return success(res, { data });
 });
 
+/**
+ * A salesman's invoice is a van sale: the goods leave the van at the shop.
+ * Without a van assigned there is nothing to sell from (billing from the
+ * main warehouse would take stock out of a godown that never shipped it),
+ * so the office invoices their orders instead.
+ */
+const assertSalesmanVan = async (req) => {
+  if (req.user.role !== COMPANY_ROLES.SALESMAN) return;
+  if (await activeVanOf(req.user.id)) return;
+  throw new AppError('No van is assigned to you, so you cannot make an invoice. Ask your manager to assign a van, or book an order instead.', {
+    status: 409,
+    code: 'NO_VAN',
+  });
+};
+
 export const create = asyncHandler(async (req, res) => {
   const settings = await settingsOf(req);
+  await assertSalesmanVan(req);
   const payload = await validateRefs({ ...req.body });
 
   let order = null;
@@ -1052,7 +1068,12 @@ export const formOptions = asyncHandler(async (req, res) => {
   // Where the goods will come from, and what is free there: a van salesman's
   // van, else the order's / default warehouse.
   let stockFrom = null;
-  if (req.user.role === 'SALESMAN') stockFrom = (await activeVanOf(req.user.id))?.van || null;
+  // A salesman sells from their van; without one they cannot invoice (NO_VAN).
+  let noVan = false;
+  if (req.user.role === 'SALESMAN') {
+    stockFrom = (await activeVanOf(req.user.id))?.van || null;
+    noVan = !stockFrom;
+  }
   if (!stockFrom) {
     const id = (order && order.warehouse) || (defaultWarehouse && defaultWarehouse._id);
     stockFrom = id ? warehouses.find((w) => String(w._id) === String(id)) || (await Warehouse.findById(id).lean()) : null;
@@ -1097,6 +1118,7 @@ export const formOptions = asyncHandler(async (req, res) => {
 
   return success(res, {
     data: {
+      noVan,
       order,
       orders: orderOptions,
       stock,

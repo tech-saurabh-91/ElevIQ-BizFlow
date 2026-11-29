@@ -119,6 +119,13 @@ export const requireVisitForSale = asyncHandler(async (req, _res, next) => {
   // permission check answers that, not "check in first".
   const perm = { '/orders': 'orders.create', '/invoices': 'invoices.create', '/credit-notes': 'creditnotes.create' }[req.path.replace(/\/$/, '')];
   if (perm && blockedBySalesType(req.user, perm)) return next();
+  // An invoice is a van sale: without a van, say that - not "check in first".
+  if (perm === 'invoices.create' && req.method === 'POST' && !(await activeVanOf(req.user.id))) {
+    throw new AppError('No van is assigned to you, so you cannot make an invoice. Ask your manager to assign a van, or book an order instead.', {
+      status: 409,
+      code: 'NO_VAN',
+    });
+  }
   const settings = req.settings || (await Setting.forCompany(req.companyId));
   if (settings?.fieldForce?.requireAttendance === false || settings?.fieldForce?.saleOnlyInVisit === false) return next();
   const visit = await Visit.findOne({ salesman: req.user.id, status: 'IN_PROGRESS' }).select('customerId customerName').lean();

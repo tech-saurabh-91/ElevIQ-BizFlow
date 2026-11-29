@@ -701,6 +701,16 @@ export default function InvoiceEditor() {
         }
       />
 
+      {/* A salesman invoices from their van; with none assigned the server refuses. */}
+      {!isEdit && options?.noVan && (
+        <Alert tone="warning">
+          <AlertTitle>No van is assigned to you</AlertTitle>
+          <AlertDescription>
+            A salesman's invoice is billed from their van. Ask your manager to assign a van, or book an order instead - the office will invoice it.
+          </AlertDescription>
+        </Alert>
+      )}
+
       {!isEdit && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border bg-card p-1">
@@ -1218,13 +1228,13 @@ export default function InvoiceEditor() {
             {livePricing && <OffersCard offers={pricing.offers} applied={pricing.applied} />}
 
             <div className={STICKY_ACTIONS}>
-              <Button type="submit" variant="outline" disabled={saving}>
+              <Button type="submit" variant="outline" disabled={saving || (!isEdit && Boolean(options?.noVan))}>
                 <Save className="h-4 w-4" />
                 {saving && intent === 'draft' ? 'Saving…' : 'Save draft'}
               </Button>
               <Button
                 type="button"
-                disabled={saving}
+                disabled={saving || (!isEdit && Boolean(options?.noVan))}
                 loading={saving && intent === 'issue'}
                 onClick={() => submitForm('issue')}
               >
