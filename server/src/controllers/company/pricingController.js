@@ -11,6 +11,7 @@ import { hasPermission, limitsFor } from '../../middlewares/rbac.js';
 import { buildCrudController } from './_crud.js';
 import { autoCode, dateOrNull, refOrNull, toPlain } from './_helpers.js';
 import { buildSaleLines, loadPricingContext, schemeSummary } from '../../services/pricingService.js';
+import { effectivePriceList } from '../../services/priceListService.js';
 
 /**
  * Discount master + trade schemes (CRUD) and the pricing preview the order /
@@ -117,14 +118,8 @@ export const discounts = discountCrud;
 export const schemes = schemeCrud;
 
 // ---- Preview ------------------------------------------------------------------
-const priceListFor = async (customer, overrideId) => {
-  const id = refOrNull(overrideId) || refOrNull(customer?.priceList);
-  if (id) {
-    const list = await PriceList.findById(id).lean();
-    if (list) return list;
-  }
-  return PriceList.findOne({ isDefault: true }).lean();
-};
+// Active, in-date lists only: the one asked for, the customer's, else the default.
+const priceListFor = (customer, overrideId) => effectivePriceList(customer, overrideId);
 
 /**
  * POST /pricing/preview - price lines the way saving them would: price list,
@@ -154,7 +149,9 @@ export const preview = asyncHandler(async (req, res) => {
       },
     });
   }
+  // The preview flags lines below cost (line.belowCost) instead of refusing them.
   const priced = await buildSaleLines(items, {
+    enforceCost: false,
     priceList,
     settings,
     customer,

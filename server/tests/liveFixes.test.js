@@ -140,10 +140,10 @@ describe('Fixes from the live FMCG entry', () => {
   });
 
   test('a new price list cannot already be expired, but an old one can still be edited', async () => {
-    const past = await post('/api/v1/price-lists', { name: 'Old wholesale', validTo: '2020-01-15' });
+    const past = await post('/api/v1/price-lists', { pricingMode: 'PRICE', name: 'Old wholesale', validTo: '2020-01-15' });
     expect(past.status).toBe(422);
     expect(past.body.errors.some((e) => /already passed/.test(e.message))).toBe(true);
-    const ok = await post('/api/v1/price-lists', { name: 'Wholesale', validTo: '2099-12-31' });
+    const ok = await post('/api/v1/price-lists', { pricingMode: 'PRICE', name: 'Wholesale', validTo: '2099-12-31' });
     expect(ok.status).toBe(201);
     const PriceList = (await import('../src/models/PriceList.js')).default;
     await inTenant(() => PriceList.updateOne({ _id: ok.body.data.id }, { $set: { validTo: new Date('2020-01-15') } }));

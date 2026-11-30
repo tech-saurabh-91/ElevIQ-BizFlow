@@ -191,6 +191,7 @@ export const productCreateSchema = z.object({
 
   isBatchTracked: z.boolean().optional(),
   isReturnable: z.boolean().optional(),
+  allowBelowCost: z.boolean().optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -343,7 +344,7 @@ const PRICE_LIST_TYPES = ['RETAIL', 'WHOLESALE', 'DISTRIBUTOR', 'CUSTOM'];
 
 const priceListItemSchema = z.object({
   product: objectIdSchema,
-  price: z.coerce.number().min(0).max(1e12),
+  price: z.coerce.number().min(0).max(1e12).optional(),
   discountPercent: z.coerce.number().min(0).max(100).optional(),
   minQty: z.coerce.number().min(0).optional(),
 });
@@ -353,6 +354,8 @@ const priceListBaseSchema = z.object({
   name: z.string().trim().min(2, 'Price list name is required').max(120),
   description: softString(500),
   type: z.enum(PRICE_LIST_TYPES).optional(),
+  /** DISCOUNT (% off the selling price) or PRICE (fixed rate); fixed once saved. */
+  pricingMode: z.enum(['DISCOUNT', 'PRICE'], { errorMap: () => ({ message: 'Choose discount based or price based' }) }),
   isDefault: z.boolean().optional(),
   isActive: z.boolean().optional(),
   validFrom: optionalDate,

@@ -30,11 +30,7 @@ const amount = z
 
 const itemSchema = z.object({
   product: z.string().min(1, 'Select a product'),
-  price: z
-    .string()
-    .trim()
-    .min(1, 'Enter a price')
-    .regex(/^\d*\.?\d+$/, 'Enter a valid price'),
+  price: amount,
   discountPercent: amount,
   minQty: amount,
 });
@@ -44,6 +40,7 @@ const makeSchema = (keepFrom = '') => z.object({
   name: z.string().trim().min(2, 'Price list name is required').max(120),
   description: text(500),
   type: z.enum(TYPES),
+  pricingMode: z.enum(['DISCOUNT', 'PRICE'], { errorMap: () => ({ message: 'Choose discount based or price based' }) }),
   isDefault: z.boolean(),
   isActive: z.boolean(),
   validFrom: text(40),
@@ -51,6 +48,15 @@ const makeSchema = (keepFrom = '') => z.object({
   notes: text(500),
   items: z.array(itemSchema).max(5000),
 }).superRefine((v, ctx) => {
+  // Each line in the list's mode: a discount, or a price.
+  v.items.forEach((item, i) => {
+    if (v.pricingMode === 'PRICE' && !(Number(item.price) > 0)) {
+      ctx.addIssue({ code: 'custom', path: ['items', i, 'price'], message: 'Enter a price' });
+    }
+    if (v.pricingMode === 'DISCOUNT' && !(Number(item.discountPercent) > 0 && Number(item.discountPercent) < 100)) {
+      ctx.addIssue({ code: 'custom', path: ['items', i, 'discountPercent'], message: 'Enter a discount between 0 and 100%' });
+    }
+  });
   if (v.validFrom && v.validFrom !== keepFrom && v.validFrom < todayInput()) {
     ctx.addIssue({ code: 'custom', path: ['validFrom'], message: 'Valid from cannot be a past date' });
   }
@@ -63,6 +69,7 @@ const toDefaults = (initial) => ({
   name: initial?.name || '',
   description: initial?.description || '',
   type: initial?.type || 'RETAIL',
+  pricingMode: initial?.pricingMode || '',
   isDefault: initial?.isDefault ?? false,
   isActive: initial?.isActive ?? true,
   validFrom: dateInput(initial?.validFrom),
@@ -103,9 +110,16 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
 
   const addItem = () => append({ product: '', price: '', discountPercent: '', minQty: '' });
 
+  const pricingMode = watch('pricingMode');
+  // A saved list keeps its mode (an older list without one picks it on its first edit).
+  const modeLocked = Boolean(initial?.pricingMode);
+  const productOf = (id) => (lookups.products || []).find((p) => p.id === id);
+  const watchedItems = watch('items') || [];
+  const money = (v) => formatMoney(v, company?.currency);
+
   const pickProduct = (index, productId) => {
-    const product = lookups.products.find((p) => p.id === productId);
-    if (product && product.sellingPrice != null) {
+    const product = productOf(productId);
+    if (pricingMode === 'PRICE' && product && product.sellingPrice != null) {
       setValue(`items.${index}.price`, String(product.sellingPrice), { shouldValidate: true });
     }
   };
@@ -118,6 +132,7 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
       name: values.name,
       description: values.description,
       type: values.type,
+      ...(modeLocked ? {} : { pricingMode: values.pricingMode }),
       isDefault: values.isDefault,
       isActive: values.isActive,
       validFrom: values.validFrom || '',
@@ -125,8 +140,7 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
       notes: values.notes,
       items: values.items.map((item) => ({
         product: item.product,
-        price: num(item.price),
-        discountPercent: num(item.discountPercent),
+        ...(values.pricingMode === 'PRICE' ? { price: num(item.price) } : { discountPercent: num(item.discountPercent) }),
         minQty: num(item.minQty),
       })),
     };
@@ -184,6 +198,25 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
             ))}
           </Select>
         </Field>
+        <Field
+          label="Pricing"
+          required
+          error={errors.pricingMode?.message}
+          hint={modeLocked ? 'Fixed once saved - make a new list to price the other way.' : 'Cannot be changed after saving.'}
+        >
+          {modeLocked ? (
+            <>
+              <input type="hidden" {...register('pricingMode')} />
+              <Input value={pricingMode === 'PRICE' ? 'Price based - a fixed rate per product' : 'Discount based - a % off the selling price'} readOnly disabled />
+            </>
+          ) : (
+            <Select {...register('pricingMode')} error={!!errors.pricingMode}>
+              <option value="">Choose…</option>
+              <option value="DISCOUNT">Discount based - a % off the selling price</option>
+              <option value="PRICE">Price based - a fixed rate per product</option>
+            </Select>
+          )}
+        </Field>
         <Field label="Currency" hint="Your company's currency.">
           <Input value={(mode === 'create' ? company?.currency : initial?.currency || company?.currency) || 'INR'} readOnly disabled />
         </Field>
@@ -229,7 +262,7 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
                   label="Product"
                   required
                   error={itemError(index, 'product')}
-                  className="sm:col-span-5"
+                  className="sm:col-span-4"
                 >
                   <Controller
                     control={control}
@@ -250,25 +283,46 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
                     )}
                   />
                 </Field>
-                <Field label="Price" required error={itemError(index, 'price')} className="sm:col-span-3">
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    {...register(`items.${index}.price`)}
-                    error={!!itemError(index, 'price')}
-                    placeholder="0.00"
-                  />
-                </Field>
-                <Field label="Discount %" error={itemError(index, 'discountPercent')} className="sm:col-span-2">
-                  <Input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.01"
-                    {...register(`items.${index}.discountPercent`)}
-                    placeholder="0"
-                  />
+                {pricingMode === 'PRICE' ? (
+                  <Field label="Price" required error={itemError(index, 'price')} className="sm:col-span-3">
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      {...register(`items.${index}.price`)}
+                      error={!!itemError(index, 'price')}
+                      placeholder="0.00"
+                    />
+                  </Field>
+                ) : (
+                  <Field label="Discount %" required error={itemError(index, 'discountPercent')} className="sm:col-span-3">
+                    <Input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      {...register(`items.${index}.discountPercent`)}
+                      error={!!itemError(index, 'discountPercent')}
+                      placeholder="0"
+                    />
+                  </Field>
+                )}
+                <Field label="Sells at" className="sm:col-span-2">
+                  {(() => {
+                    const product = productOf(watchedItems[index]?.product);
+                    if (!product) return <p className="py-2 text-sm text-muted-foreground">—</p>;
+                    const selling = Number(product.sellingPrice || 0);
+                    const net =
+                      pricingMode === 'PRICE'
+                        ? Number(watchedItems[index]?.price || 0)
+                        : selling * (1 - Number(watchedItems[index]?.discountPercent || 0) / 100);
+                    return (
+                      <p className="py-2 text-sm">
+                        <span className="font-medium tabular-nums">{money(net)}</span>
+                        <span className="block text-xs text-muted-foreground">selling {money(selling)}</span>
+                      </p>
+                    );
+                  })()}
                 </Field>
                 <Field label="Min qty" error={itemError(index, 'minQty')} className="sm:col-span-1">
                   <Input type="number" min="0" step="1" {...register(`items.${index}.minQty`)} placeholder="1" />
@@ -363,6 +417,19 @@ export default function PriceLists() {
       header: 'Price range',
       className: 'text-right',
       render: (row) => {
+        // A discount list: the range of discounts.
+        if (row.pricingMode === 'DISCOUNT') {
+          const d = (row.items || []).map((i) => Number(i.discountPercent || 0));
+          if (!d.length) return <span className="text-sm text-muted-foreground">—</span>;
+          const lo = Math.min(...d);
+          const hi = Math.max(...d);
+          return (
+            <div className="text-right text-sm">
+              <p className="font-medium">{lo === hi ? `${lo}% off` : `${lo}% – ${hi}% off`}</p>
+              <p className="text-xs text-muted-foreground">Discount based</p>
+            </div>
+          );
+        }
         const prices = (row.items || []).map((i) => Number(i.price || 0));
         if (!prices.length) return <span className="text-sm text-muted-foreground">—</span>;
         const min = Math.min(...prices);

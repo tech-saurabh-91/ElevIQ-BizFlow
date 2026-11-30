@@ -94,8 +94,15 @@ export function LinePricingNote({ line }) {
   const parts = [];
   if (line.discountRuleName) parts.push(`${line.discountRuleName} ${line.tradeDiscountPercent}%`);
   if (line.schemeName && line.schemeDiscountPercent) parts.push(`Scheme ${line.schemeName} +${line.schemeDiscountPercent}%`);
-  if (!parts.length) return null;
-  return <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">{parts.join(' · ')}</p>;
+  // Below cost (the cost itself is not shown): saving will be refused.
+  const warn = line.belowCost ? <p className="mt-1 text-xs font-medium text-destructive">Below cost - reduce the discount or raise the price</p> : null;
+  if (!parts.length) return warn;
+  return (
+    <>
+      <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">{parts.join(' · ')}</p>
+      {warn}
+    </>
+  );
 }
 
 /** Free goods the schemes give, under the product lines. */

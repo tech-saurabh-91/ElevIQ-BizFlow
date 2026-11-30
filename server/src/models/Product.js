@@ -80,6 +80,8 @@ const productSchema = new mongoose.Schema(
 
     isBatchTracked: { type: Boolean, default: false },
     isReturnable: { type: Boolean, default: true },
+    /** Clearance: may be sold (price list, order, invoice) below its cost. Off = never below cost. */
+    allowBelowCost: { type: Boolean, default: false },
     isActive: { type: Boolean, default: true, index: true },
   },
   { timestamps: true }

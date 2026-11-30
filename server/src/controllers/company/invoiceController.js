@@ -44,6 +44,7 @@ import { recordMovement, resolveDefaultWarehouse, assertWarehouseStock, releaseR
 import { baseQtyOf } from '../../services/catalogService.js';
 import { companyToday, tzOf } from '../../utils/companyTime.js';
 import { numberOutOfYear } from '../../utils/numberSeries.js';
+import { effectivePriceList } from '../../services/priceListService.js';
 
 /** Relations returned on every invoice read so the UI never needs a second call. */
 const POPULATE = [
@@ -145,14 +146,8 @@ const getCustomer = async (customerId) => {
   return customer;
 };
 
-const getPriceList = async (customer, overrideId) => {
-  const id = refOrNull(overrideId) || refOrNull(customer?.priceList);
-  if (id) {
-    const list = await PriceList.findById(id).lean();
-    if (list) return list;
-  }
-  return PriceList.findOne({ isDefault: true }).lean();
-};
+// Active, in-date lists only: the one asked for, the customer's, else the default.
+const getPriceList = (customer, overrideId) => effectivePriceList(customer, overrideId);
 
 const loadProducts = async (items = []) => {
   const ids = [...new Set(items.map((i) => String(i.product?._id || i.product)).filter(Boolean))];
@@ -1114,7 +1109,7 @@ export const formOptions = asyncHandler(async (req, res) => {
     }
   }
 
-  const priceList = customer ? await getPriceList(customer, null) : await PriceList.findOne({ isDefault: true }).lean();
+  const priceList = customer ? await getPriceList(customer, null) : await effectivePriceList(null, null);
 
   return success(res, {
     data: {

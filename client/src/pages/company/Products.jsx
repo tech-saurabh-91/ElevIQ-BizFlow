@@ -81,6 +81,7 @@ const buildSchema = ({ isIndia, units, creating, hasWarehouses }) =>
       description: text(1000),
       tags: text(400),
       isReturnable: z.boolean(),
+      allowBelowCost: z.boolean(),
       isActive: z.boolean(),
     })
     .superRefine((v, ctx) => {
@@ -155,6 +156,7 @@ const toDefaults = (initial) => ({
   description: initial?.description || '',
   tags: (initial?.tags || []).join(', '),
   isReturnable: initial?.isReturnable ?? true,
+  allowBelowCost: initial?.allowBelowCost ?? false,
   isActive: initial?.isActive ?? true,
 });
 
@@ -279,6 +281,7 @@ function ProductForm({ mode, initial, onClose, onSaved }) {
             .filter(Boolean)
         : [],
       isReturnable: values.isReturnable,
+      allowBelowCost: values.allowBelowCost,
       isActive: values.isActive,
     };
 
@@ -628,6 +631,11 @@ function ProductForm({ mode, initial, onClose, onSaved }) {
           </Field>
           <div className="space-y-2">
             <Checkbox label="Returnable" description="Customers may return it (credit notes)" {...register('isReturnable')} />
+            <Checkbox
+              label="Can sell below cost"
+              description="For clearance stock: price lists, orders and invoices may go below its cost. Off: never below cost."
+              {...register('allowBelowCost')}
+            />
             <Checkbox label="Active product" description="Inactive products cannot be ordered" {...register('isActive')} />
           </div>
         </FormSection>

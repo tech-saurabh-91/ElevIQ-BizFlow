@@ -3,6 +3,13 @@ import tenantPlugin from './plugins/tenantPlugin.js';
 import { money } from './helpers.js';
 
 export const PRICE_LIST_TYPES = Object.freeze(['RETAIL', 'WHOLESALE', 'DISTRIBUTOR', 'CUSTOM']);
+/**
+ * How a list prices its products - chosen once, then fixed:
+ *   DISCOUNT: a % off the product's selling price (items carry discountPercent);
+ *   PRICE:    a fixed rate per product (items carry price).
+ * Older lists have none and keep their price + discount as they were.
+ */
+export const PRICE_LIST_MODES = Object.freeze(['DISCOUNT', 'PRICE']);
 
 const priceListItemSchema = new mongoose.Schema(
   {
@@ -24,6 +31,7 @@ const priceListSchema = new mongoose.Schema(
     name: { type: String, required: [true, 'Price list name is required'], trim: true, maxlength: 120 },
     description: { type: String, default: '', maxlength: 500 },
     type: { type: String, enum: PRICE_LIST_TYPES, default: 'RETAIL', index: true },
+    pricingMode: { type: String, enum: [...PRICE_LIST_MODES, null], default: null },
     currency: { type: String, default: 'INR', maxlength: 8 },
 
     isDefault: { type: Boolean, default: false, index: true },

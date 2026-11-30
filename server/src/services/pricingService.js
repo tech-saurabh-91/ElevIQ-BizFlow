@@ -5,6 +5,7 @@ import Scheme from '../models/Scheme.js';
 import { AppError, BadRequestError } from '../utils/errors.js';
 import { round2 } from '../models/helpers.js';
 import { resolveLinePricing, priceLineValues, assertPackQty, computeTotals, wholeUnitCodes, assertWholeQty, assertPriced } from './orderService.js';
+import { BELOW_COST_MESSAGE, isBelowCost } from './priceListService.js';
 
 /**
  * Sale pricing: price list -> discount master -> schemes.
@@ -167,11 +168,13 @@ export const buildSaleLines = async (items, opts) => {
       }
     }
 
+    // Trade discount: the price list's, or a discount rule's when that is
+    // bigger - the better of the two, never one silently replacing the other.
     let tradeDiscount = Number(base.discountPercent || 0);
     let discountRule = null;
     if (!manualDiscount) {
       const rule = bestRule(ctx.rules, customer, product);
-      if (rule) {
+      if (rule && Number(rule.discountPercent) > tradeDiscount) {
         tradeDiscount = Number(rule.discountPercent);
         discountRule = rule;
       }
@@ -240,6 +243,23 @@ export const buildSaleLines = async (items, opts) => {
       isFree: false,
     };
   });
+
+  // 3a'. cost floor: after every discount, nothing goes below cost unless the
+  // product may be sold below cost (the cost itself is never shown).
+  const belowCost = [];
+  lines.forEach((line, i) => {
+    const r = rows[i];
+    const netPerBase = (Number(line.unitPrice) * (1 - Number(line.discountPercent || 0) / 100)) / Number(r.unitFactor || 1);
+    line.belowCost = isBelowCost(r.product, netPerBase);
+    if (line.belowCost) belowCost.push({ index: i, name: r.product.name, field: r.manualDiscount ? 'discountPercent' : 'unitPrice' });
+  });
+  if (belowCost.length && opts.enforceCost !== false) {
+    throw new AppError(BELOW_COST_MESSAGE(belowCost[0].name), {
+      status: 422,
+      code: 'BELOW_COST',
+      errors: belowCost.map((b) => ({ field: `items.${b.index}.${b.field}`, message: 'Below cost - not allowed for this product' })),
+    });
+  }
 
   // 3b. free goods: per product (lines of one product count together)
   const byProduct = new Map();

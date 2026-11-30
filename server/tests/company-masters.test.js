@@ -578,7 +578,7 @@ describe('Phase 3 - Price lists', () => {
     const retail = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({
+      .send({ pricingMode: 'PRICE',
         name: 'Retail Price List',
         type: 'RETAIL',
         isDefault: true,
@@ -592,10 +592,10 @@ describe('Phase 3 - Price lists', () => {
     const wholesale = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({
+      .send({ pricingMode: 'PRICE',
         name: 'Wholesale Price List',
         type: 'WHOLESALE',
-        items: [{ product: state.productId, price: 21, minQty: 10 }],
+        items: [{ product: state.productId, price: 23, minQty: 10 }],
       });
     expect(wholesale.status).toBe(201);
     state.wholesalePriceListId = wholesale.body.data.id;
@@ -605,7 +605,7 @@ describe('Phase 3 - Price lists', () => {
     const second = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({ name: 'Distributor Price List', type: 'DISTRIBUTOR', isDefault: true });
+      .send({ pricingMode: 'PRICE', name: 'Distributor Price List', type: 'DISTRIBUTOR', isDefault: true });
     expect(second.status).toBe(201);
 
     const retail = await request
@@ -625,7 +625,7 @@ describe('Phase 3 - Price lists', () => {
     const res = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({
+      .send({ pricingMode: 'PRICE',
         name: 'Broken Price List',
         items: [{ product: new mongoose.Types.ObjectId().toString(), price: 10 }],
       });
@@ -639,7 +639,7 @@ describe('Phase 3 - Price lists', () => {
     const created = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({ name: 'Locked Fields List', code: 'MYCODE', currency: 'USD', validFrom: dayOffset(2) });
+      .send({ pricingMode: 'PRICE', name: 'Locked Fields List', code: 'MYCODE', currency: 'USD', validFrom: dayOffset(2) });
     expect(created.status).toBe(201);
     expect(created.body.data.code).toMatch(/^PL-\d{4}$/);
     expect(created.body.data.currency).not.toBe('USD');
@@ -656,7 +656,7 @@ describe('Phase 3 - Price lists', () => {
     const pastCreate = await request
       .post('/api/v1/price-lists')
       .set(as(state.adminToken))
-      .send({ name: 'Backdated List', validFrom: dayOffset(-3) });
+      .send({ pricingMode: 'PRICE', name: 'Backdated List', validFrom: dayOffset(-3) });
     expect(pastCreate.status).toBe(400);
 
     const pastUpdate = await request
