@@ -83,6 +83,10 @@ const seedPlans = async () => {
 };
 
 const seedSuperAdmin = async () => {
+  // Never create the provider's super admin with the well-known default password on a live database.
+  if ((env.isProd || env.onVercel) && env.superAdmin.password === 'ChangeMe#SuperAdmin1') {
+    throw new Error('Set SUPER_ADMIN_PASSWORD to a strong password before seeding a live database');
+  }
   const existing = await PlatformUser.findOne({ email: env.superAdmin.email.toLowerCase() });
   if (existing) {
     logger.info(`Super admin already exists: ${env.superAdmin.email}`);

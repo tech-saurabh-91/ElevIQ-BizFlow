@@ -33,7 +33,9 @@ export const signImpersonationToken = ({ platformUserId, companyId, actingAs }) 
 
 export const verifyAccessToken = (token) => {
   try {
-    return jwt.verify(token, env.jwt.accessSecret, { issuer: 'eleviq-sfa' });
+    // Only session tokens (company / platform); any other kind of token
+    // signed by this server - e.g. a two-step sign-in token - is refused.
+    return jwt.verify(token, env.jwt.accessSecret, { issuer: 'eleviq-sfa', audience: ['company', 'platform'] });
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
       throw new AppError('Access token expired', { status: 401, code: 'TOKEN_EXPIRED' });

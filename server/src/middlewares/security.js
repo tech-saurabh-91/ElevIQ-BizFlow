@@ -6,6 +6,7 @@ import hpp from 'hpp';
 import mongoSanitize from 'express-mongo-sanitize';
 import rateLimit from 'express-rate-limit';
 import env from '../config/env.js';
+import { MongoRateLimitStore } from './rateLimitStore.js';
 import logger from '../utils/logger.js';
 import { AppError } from '../utils/errors.js';
 
@@ -82,8 +83,32 @@ export const accessLogger = morgan(
   }
 );
 
+/**
+ * Who a request counts against: its IP (behind Vercel's proxy - see
+ * `trust proxy`). An IPv6 address counts by its /64 block: one connection
+ * owns a whole /64, so changing the last part must not reset the count.
+ */
+export const clientKey = (req) => {
+  const ip = String(req.ip || req.socket?.remoteAddress || 'unknown').replace(/^::ffff:/, '');
+  if (!ip.includes(':')) return ip;
+  const parts = ip.split('%')[0].split(':');
+  const full = ip.includes('::')
+    ? (() => {
+        const [head, tail] = ip.split('%')[0].split('::');
+        const h = head ? head.split(':') : [];
+        const t = tail ? tail.split(':') : [];
+        return [...h, ...Array(8 - h.length - t.length).fill('0'), ...t];
+      })()
+    : parts;
+  return `${full.slice(0, 4).join(':')}::/64`;
+};
+
+/** Counts shared by every copy of the API (MongoDB), see rateLimitStore.js. */
+const shared = (prefix) => ({ store: new MongoRateLimitStore(prefix), keyGenerator: clientKey });
+
 /** Global API rate limiter. */
 export const apiLimiter = rateLimit({
+  ...shared('api:'),
   windowMs: env.rateLimit.windowMs,
   max: env.rateLimit.max,
   standardHeaders: true,
@@ -93,6 +118,7 @@ export const apiLimiter = rateLimit({
 
 /** Stricter limiter for auth endpoints. */
 export const authLimiter = rateLimit({
+  ...shared('auth:'),
   windowMs: 15 * 60 * 1000,
   max: env.rateLimit.authMax,
   standardHeaders: true,

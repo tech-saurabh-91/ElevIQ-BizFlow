@@ -23,6 +23,23 @@ const onVercel = Boolean(process.env.VERCEL);
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
+/**
+ * A live server (production, or anything on Vercel) never runs on the
+ * built-in development keys: with them anyone could forge a login token.
+ * It refuses to start instead, saying which setting is missing.
+ */
+const live = nodeEnv === 'production' || onVercel;
+const secret = (key, devFallback) => {
+  const value = process.env[key];
+  if (live) {
+    if (!value || value.length < 32 || value.startsWith('dev_only') || value.includes('change_me')) {
+      throw new Error(`${key} must be set to a long random value (32+ characters) on a live server`);
+    }
+    return value;
+  }
+  return value || devFallback;
+};
+
 export const env = {
   nodeEnv,
   isProd: nodeEnv === 'production',
@@ -41,8 +58,8 @@ export const env = {
   dbName: process.env.DB_NAME || 'SFA_ERP',
 
   jwt: {
-    accessSecret: required('JWT_ACCESS_SECRET', 'dev_only_access_secret_change_me_please_32'),
-    refreshSecret: required('JWT_REFRESH_SECRET', 'dev_only_refresh_secret_change_me_please_32'),
+    accessSecret: secret('JWT_ACCESS_SECRET', 'dev_only_access_secret_change_me_please_32'),
+    refreshSecret: secret('JWT_REFRESH_SECRET', 'dev_only_refresh_secret_change_me_please_32'),
     accessExpires: process.env.JWT_ACCESS_EXPIRES || '15m',
     refreshExpires: process.env.JWT_REFRESH_EXPIRES || '7d',
     impersonateExpires: process.env.JWT_IMPERSONATE_EXPIRES || '30m',

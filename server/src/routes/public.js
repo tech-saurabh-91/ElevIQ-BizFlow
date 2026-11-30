@@ -3,6 +3,8 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import env from '../config/env.js';
 import { validate } from '../middlewares/validate.js';
+import { MongoRateLimitStore } from '../middlewares/rateLimitStore.js';
+import { clientKey } from '../middlewares/security.js';
 import { createDemoRequest } from '../controllers/publicController.js';
 
 /**
@@ -12,6 +14,8 @@ const router = Router();
 
 /** At most 5 demo requests per IP per hour (stops form spam). */
 const demoLimiter = rateLimit({
+  store: new MongoRateLimitStore('demo:'),
+  keyGenerator: clientKey,
   windowMs: 60 * 60 * 1000,
   max: env.isTest ? 1000 : 5,
   standardHeaders: true,

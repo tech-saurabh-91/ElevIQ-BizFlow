@@ -69,7 +69,8 @@ router.post('/auth/refresh', validate({ body: refreshSchema }), ctrl.refresh);
 router.post('/auth/logout', authenticate, ctrl.logout);
 
 /** Authenticated password change (company or platform session). */
-router.post('/auth/change-password', authenticate, validate({ body: changePasswordSchema }), ctrl.changePassword);
+// Guessing the current password counts like a failed sign-in.
+router.post('/auth/change-password', authLimiter, authenticate, validate({ body: changePasswordSchema }), ctrl.changePassword);
 
 /** Request a password reset link. */
 router.post('/auth/forgot-password', authLimiter, validate({ body: forgotPasswordSchema }), ctrl.forgotPassword);
