@@ -236,3 +236,31 @@ describe('Salesman without a van', () => {
     expect(order.body.code).not.toBe('NO_VAN');
   });
 });
+
+describe('Van-sale salesman without a van', () => {
+  test('cannot start the day or do any field work; the day says why', async () => {
+    const User = (await import('../src/models/User.js')).default;
+    await inTenant(() => User.create({ companyId: state.companyId, name: 'Nina Novan', email: 'nina@vc.test', password: PASSWORD, role: 'SALESMAN', salesType: 'VAN_SALE' }));
+    const nina = call((await request.post('/api/auth/login').send({ identifier: 'nina@vc.test', password: PASSWORD })).body.data.accessToken);
+
+    const today = (await nina.get('/api/v1/field-force/attendance/today')).body.data;
+    expect(today.fieldDay.blocked.code).toBe('NO_VAN');
+    const markIn = await nina.post('/api/v1/field-force/attendance/check-in', { location: { lat: 18.5204, lng: 73.8567 } });
+    expect(markIn.status).toBe(409);
+    expect(markIn.body.code).toBe('NO_VAN');
+    for (const [url, body] of [
+      ['/api/v1/invoices', { customerId: state.customer, items: [] }],
+      ['/api/v1/payments', { customerId: state.customer, amount: 10, mode: 'CASH' }],
+      ['/api/v1/beat-plans/check-in', { customerId: state.customer, location: { lat: 18.5204, lng: 73.8567 } }],
+    ]) {
+      expect((await nina.post(url, body)).body.code).toBe('NO_VAN');
+    }
+
+    // Once a van is assigned, the block is gone.
+    const vanB = (await call(state.admin).post('/api/v1/warehouses', { name: 'Van 2', code: 'VAN2', type: 'VAN', parent: state.main, vehicleNumber: 'MH12AB0002' })).body.data.id;
+    const ninaId = (await inTenant(() => User.findOne({ email: 'nina@vc.test' }).lean()))._id;
+    await call(state.admin).post(`/api/v1/warehouses/${vanB}/assignments`, { executive: String(ninaId) });
+    const after = (await nina.get('/api/v1/field-force/attendance/today')).body.data;
+    expect(after.fieldDay.blocked.code).toBe('ATTENDANCE_REQUIRED');
+  });
+});

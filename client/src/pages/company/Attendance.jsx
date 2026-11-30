@@ -75,7 +75,7 @@ function TodayPanel({ canManage }) {
   const previousOpen = fieldDay.previousOpen;
   const cashout = fieldDay.cashout;
   const cashoutApproved = !cashout || cashout.status === 'APPROVED';
-  const markInBlocked = ['ATTENDANCE_OUT_PENDING', 'DAY_CASHOUT_PENDING'].includes(fieldDay.blocked?.code);
+  const markInBlocked = ['ATTENDANCE_OUT_PENDING', 'DAY_CASHOUT_PENDING', 'NO_VAN'].includes(fieldDay.blocked?.code);
   // A shop still checked in (often left open on an earlier day) has to be
   // checked out before the day can be marked out - do it right here.
   const beat = useQuery({

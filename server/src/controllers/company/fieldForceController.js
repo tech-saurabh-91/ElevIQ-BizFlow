@@ -186,7 +186,8 @@ export const checkIn = asyncHandler(async (req, res) => {
   if (config.requireGps && (location.lat == null || location.lng == null)) {
     throw new BadRequestError('Location is required to check in', 'GPS_REQUIRED');
   }
-  if (req.user.role === 'SALESMAN' && config.requireAttendance) await assertCanMarkIn(req);
+  // A van-sale salesman with no van cannot start a day (even without the attendance rule).
+  if (req.user.role === 'SALESMAN') await assertCanMarkIn(req, { onlyVan: !config.requireAttendance });
 
   const doc = await ensureAttendanceDay(
     req.user.id,

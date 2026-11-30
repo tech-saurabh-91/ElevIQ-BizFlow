@@ -70,9 +70,15 @@ export const fieldDayState = async (req) => {
     unsettled = await unsettledVanDays(duty, req.company);
   }
 
+  // A van-sale salesman sells only from a van: with none assigned there is
+  // nothing to sell from and no day cashout for the cash, so no work at all.
+  const noVan = req.user.role === 'SALESMAN' && (req.user.salesType || 'BOTH') === 'VAN_SALE' && !duty;
+
   // What blocks new transactions right now (null = free to work).
   let blocked = null;
-  if (required) {
+  if (noVan) {
+    blocked = { code: 'NO_VAN', message: 'No van is assigned to you. Ask your manager to assign a van - until then you cannot start the day or sell.' };
+  } else if (required) {
     if (previousOpen) {
       blocked = { code: 'ATTENDANCE_OUT_PENDING', message: `Mark out your attendance for ${fmt(previousOpen.day, tz)} first.`, day: fmt(previousOpen.day, tz) };
     } else if (unsettled.open.length) {
@@ -91,7 +97,7 @@ export const fieldDayState = async (req) => {
     }
   }
 
-  return { required, tz, today: fmt(today, tz), attendance, previousOpen, cashout, unsettled, blocked };
+  return { required, tz, today: fmt(today, tz), attendance, previousOpen, cashout, unsettled, blocked, noVan };
 };
 
 /**
@@ -146,8 +152,10 @@ export const requireVisitForSale = asyncHandler(async (req, _res, next) => {
 });
 
 /** Before marking in: yesterday marked out, earlier van days settled. */
-export const assertCanMarkIn = async (req) => {
+export const assertCanMarkIn = async (req, { onlyVan = false } = {}) => {
   const state = await fieldDayState(req);
+  if (state.noVan) throw fail(state.blocked.message, 'NO_VAN');
+  if (onlyVan) return;
   if (state.previousOpen) {
     const day = fmt(state.previousOpen.day, state.tz);
     throw fail(`Mark out your attendance for ${day} first.`, 'ATTENDANCE_OUT_PENDING', { day });
