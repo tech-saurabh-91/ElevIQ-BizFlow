@@ -7,7 +7,8 @@ import api, { apiError } from '@/api/client';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Input, Select, Field } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
+import { FilterPanel, FILTER_CARD, FILTER_ROW } from '@/components/ui/filter-panel';
 import { Badge } from '@/components/ui/badge';
 import { TableSkeleton } from '@/components/ui/skeleton';
 import { EmptyState } from '@/components/ui/empty-state';
@@ -148,9 +149,11 @@ export default function AuditTrail() {
         actions={<Badge tone="info" dot>Tenant scoped</Badge>}
       />
 
-      <Card>
-        <CardContent className="grid gap-3 py-4 sm:grid-cols-2 xl:grid-cols-6">
-          <div className="relative sm:col-span-2">
+      {/* Same filter bar as the other lists: search, then the filters in one row
+          (a "Filters" sheet on phones). */}
+      <Card className={FILTER_CARD}>
+        <CardContent className={FILTER_ROW}>
+          <div className="relative min-w-0 flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={searchDraft}
@@ -171,59 +174,59 @@ export default function AuditTrail() {
             )}
           </div>
 
-          <Select
-            aria-label="Filter by action"
-            value={action}
-            onChange={(e) => setParam({ action: e.target.value || undefined, page: 1 })}
+          <FilterPanel
+            active={[action, entityType, dateFrom, dateTo].filter(Boolean).length}
+            onReset={hasFilters ? resetAll : undefined}
+            labels={['Action', 'Entity', 'From date', 'To date']}
           >
-            <option value="">All actions</option>
-            {(facets.actions || []).map((a) => (
-              <option key={a} value={a}>
-                {a.replace(/_/g, ' ')}
-              </option>
-            ))}
-          </Select>
+            <Select
+              aria-label="Filter by action"
+              value={action}
+              onChange={(e) => setParam({ action: e.target.value || undefined, page: 1 })}
+              className="w-36"
+            >
+              <option value="">All actions</option>
+              {(facets.actions || []).map((a) => (
+                <option key={a} value={a}>
+                  {a.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </Select>
 
-          <Select
-            aria-label="Filter by entity type"
-            value={entityType}
-            onChange={(e) => setParam({ entityType: e.target.value || undefined, page: 1 })}
-          >
-            <option value="">All entities</option>
-            {(facets.entityTypes || []).map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </Select>
+            <Select
+              aria-label="Filter by entity type"
+              value={entityType}
+              onChange={(e) => setParam({ entityType: e.target.value || undefined, page: 1 })}
+              className="w-36"
+            >
+              <option value="">All entities</option>
+              {(facets.entityTypes || []).map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </Select>
 
-          <Field label="From" className="space-y-0">
             <Input
               type="date"
               value={dateFrom}
               max={dateTo || todayInput()}
               onChange={(e) => setParam({ dateFrom: e.target.value || undefined, page: 1 })}
-              aria-label="Filter from date"
+              className="w-40"
+              aria-label="From date"
+              title="From date"
             />
-          </Field>
-          <Field label="To" className="space-y-0">
             <Input
               type="date"
               value={dateTo}
               min={dateFrom || undefined}
               max={todayInput()}
               onChange={(e) => setParam({ dateTo: e.target.value || undefined, page: 1 })}
-              aria-label="Filter to date"
+              className="w-40"
+              aria-label="To date"
+              title="To date"
             />
-          </Field>
-
-          {hasFilters && (
-            <div className="sm:col-span-2 xl:col-span-6">
-              <Button variant="ghost" size="sm" onClick={resetAll}>
-                Reset filters
-              </Button>
-            </div>
-          )}
+          </FilterPanel>
         </CardContent>
       </Card>
 
