@@ -34,7 +34,8 @@ export default function StockCount() {
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const { lookups } = useLookups();
-  const warehouses = (lookups.warehouses || []).filter((w) => (w.type || 'MAIN') !== 'DAMAGED');
+  // Godowns and vans first; a damaged-goods warehouse can be counted too (not needed to close the year).
+  const warehouses = [...(lookups.warehouses || [])].sort((a, b) => Number(a.type === 'DAMAGED') - Number(b.type === 'DAMAGED'));
   const warehouse = params.get('warehouse') || '';
   const maxDay = todayInput();
   const date = params.get('date') && params.get('date') <= maxDay ? params.get('date') : maxDay;
@@ -114,6 +115,7 @@ export default function StockCount() {
                 <option key={w.id} value={w.id}>
                   {w.name}
                   {w.code ? ` (${w.code})` : ''}
+                  {w.type === 'DAMAGED' ? ' - damaged goods, optional' : ''}
                 </option>
               ))}
             </Select>

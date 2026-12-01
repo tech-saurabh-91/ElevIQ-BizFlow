@@ -355,7 +355,7 @@ export const checklist = async (company, tag) => {
     item('openVisits', 'Shop visits never checked out', openVisits, 'info', '/app/reports/visit-register?status=OPEN', 'Do not affect the books; the salesman checks out on the Sales visit screen.'),
     item(
       'stockCount',
-      'Warehouses not counted at the year end',
+      'Godowns and vans not counted at the year end',
       uncounted.length,
       'reminder',
       `/app/inventory/stock-count?date=${fy.endDay}`,

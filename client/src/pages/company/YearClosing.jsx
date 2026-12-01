@@ -85,7 +85,8 @@ function CloseDialog({ year, onClose, onDone }) {
           ) : (
             <ul className="divide-y rounded-lg border">
               {data.items.map((i) => {
-                const done = i.severity !== 'reminder' && i.count === 0;
+                // Every item is measured now (the stock count too): 0 means done.
+                const done = i.count === 0;
                 return (
                   <li key={i.key} className="flex items-start gap-3 p-3">
                     {done ? (
@@ -98,7 +99,7 @@ function CloseDialog({ year, onClose, onDone }) {
                     <div className="min-w-0 flex-1">
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
                         {i.label}
-                        {i.severity !== 'reminder' && <Badge tone={i.count ? (i.severity === 'warning' ? 'warning' : 'info') : 'muted'}>{i.count}</Badge>}
+                        <Badge tone={i.count ? (i.severity === 'warning' ? 'warning' : 'info') : 'muted'}>{i.count}</Badge>
                       </p>
                       {!done && <p className="mt-0.5 text-xs text-muted-foreground">{i.hint}</p>}
                       {!done && i.details?.length > 0 && (
