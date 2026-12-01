@@ -8,8 +8,7 @@ import PurchaseReturn from '../models/PurchaseReturn.js';
 import StockAdjustment from '../models/StockAdjustment.js';
 import StockTransfer from '../models/StockTransfer.js';
 import Expense from '../models/Expense.js';
-import { isLockedDate, booksClosedError, isPreviousYearDate, previousYearError } from '../services/yearCloseService.js';
-import { hasPermission } from './rbac.js';
+import { isLockedDate, booksClosedError, workingYear, isAfterWorkingYear, yearNotClosedError } from '../services/yearCloseService.js';
 
 /**
  * Closed financial years are read-only.
@@ -20,10 +19,10 @@ import { hasPermission } from './rbac.js';
  *    cancelled, bounced or deleted. A draft may still be re-dated forward or
  *    deleted, but not issued / posted while its date is in the closed year.
  *
- * The same two rules apply to a year that has ended but is not closed yet
- * ("previous year"), except for users with "books.backdate" (admin and
- * accountant by default): they finish the old year's books - late bills,
- * stock count, corrections - until it is closed.
+ * 3. Years go one at a time: while a year with entries is not closed, the
+ *    books stay on it - nothing may be dated in a later year, for anyone,
+ *    until the admin closes it (Year Closing). A new document sent without
+ *    a date counts as dated today.
  *
  * Orders and purchase orders are commitments, not books: pending ones carry
  * into the new year and are invoiced / received with new-year documents, so
@@ -67,12 +66,20 @@ const routeOf = (path) => {
   return null;
 };
 
+/** New documents: POST to a list (the server dates them today when no date is sent). */
+const CREATES = new RegExp(
+  `^/(${['orders', 'invoices', 'credit-notes', 'payments', 'purchase-orders', 'goods-receipts', 'purchase-bills', 'supplier-payments', 'purchase-returns', 'inventory/adjustments', 'inventory/transfers', 'field-force/expenses'].join('|')})/?$`
+);
+
 /** Is this request blocked by `isBlocked` (a date rule)? */
-const blockedBy = async (req, isBlocked) => {
+const blockedBy = async (req, isBlocked, { undatedIsToday = false } = {}) => {
   const company = req.company;
   // 1. dates sent with the request
   const body = req.body || {};
   if (DOCUMENT_DATES.some((f) => body[f] && isBlocked(company, body[f]))) return true;
+  if (undatedIsToday && req.method === 'POST' && CREATES.test(req.path) && !DOCUMENT_DATES.some((f) => body[f])) {
+    if (isBlocked(company, new Date())) return true;
+  }
 
   // 2. the document being changed
   const route = routeOf(req.path);
@@ -88,7 +95,9 @@ export const booksLock = async (req, _res, next) => {
     const company = req.company;
     if (!company || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
     if (company.booksClosedThrough && (await blockedBy(req, isLockedDate))) return next(booksClosedError(company));
-    if (!hasPermission(req, 'books.backdate') && (await blockedBy(req, (c, d) => isPreviousYearDate(c, d)))) return next(previousYearError(company));
+    // Books still on an earlier year: nothing may be dated after it.
+    const year = await workingYear(company);
+    if (year && (await blockedBy(req, (c, d) => isAfterWorkingYear(c, year, d), { undatedIsToday: true }))) return next(yearNotClosedError(year));
     return next();
   } catch (err) {
     return next(err);

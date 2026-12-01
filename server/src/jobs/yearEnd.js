@@ -7,7 +7,8 @@ import { notifyPermission } from '../services/notifyService.js';
 import logger from '../utils/logger.js';
 
 // Weekly for the first two months after the year ended, then every four weeks.
-const gapDays = (daysSinceEnd) => (daysSinceEnd < 56 ? 7 : 28);
+// Every day once a year has ended unclosed: nobody can make new-year entries until it is closed.
+const gapDays = () => 1;
 
 /**
  * Year-end reminders for the people who close the books ("books.close"):
@@ -38,8 +39,8 @@ export const runYearEndReminders = async (now = new Date()) => {
               type: 'SYSTEM',
               link: '/app/year-closing',
               entityType: key,
-              title: `${state.ended.label} has ended - close the books`,
-              body: `${state.ended.label} ended on ${dayjs(state.ended.endDay).format('DD/MM/YYYY')}. Finish the checklist on Year Closing and close the year. Until then only admins and accountants can enter documents dated in it.`,
+              title: `${state.ended.label} has ended - close it to start the new year`,
+              body: `${state.ended.label} ended on ${dayjs(state.ended.endDay).format('DD/MM/YYYY')}. Until it is closed nobody can make new-year entries. Finish the checklist on Year Closing and close the year.`,
               priority: 'HIGH',
             });
             sent += 1;
@@ -47,7 +48,7 @@ export const runYearEndReminders = async (now = new Date()) => {
         } else if (state.dueSoon && state.current.daysLeft >= 0) {
           await send(`YEAR_END:${state.current.tag}:DUE`, {
             title: `${state.current.label} ends in ${state.current.daysLeft} day${state.current.daysLeft === 1 ? '' : 's'}`,
-            body: `${state.current.label} ends on ${dayjs(state.current.endDay).format('DD/MM/YYYY')}. Plan the stock count, clear draft documents and pending approvals, and close the year once the last bills are in.`,
+            body: `${state.current.label} ends on ${dayjs(state.current.endDay).format('DD/MM/YYYY')}. Close it on time: after that date no new-year entry can be made until it is closed. Plan the stock count, clear draft documents and pending approvals.`,
           });
         }
       });

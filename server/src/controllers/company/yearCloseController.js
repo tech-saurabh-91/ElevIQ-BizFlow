@@ -100,7 +100,7 @@ export const balances = asyncHandler(async (req, res) => {
 /** GET /financial-years/status - year-end banner: days left, an ended year still open. */
 export const status = asyncHandler(async (req, res) => {
   const data = await years.yearEndState(await companyOf(req));
-  return success(res, { data: { ...data, canBackdate: hasPermission(req, 'books.backdate'), canClose: hasPermission(req, 'books.close') } });
+  return success(res, { data: { ...data, canClose: hasPermission(req, 'books.close') } });
 });
 
 const TOTAL_LABELS = [

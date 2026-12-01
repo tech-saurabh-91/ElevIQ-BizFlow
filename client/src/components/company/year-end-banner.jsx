@@ -5,15 +5,20 @@ import { CalendarClock, Lock } from 'lucide-react';
 import api from '@/api/client';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatDate } from '@/utils/format';
+import { useAuthStore } from '@/store/authStore';
 
 /**
- * Year-end banner on the home screen for the people who keep the books:
- * "the year ends in N days" in the last two weeks, and "the year has ended -
- * close it" until it is closed.
+ * Year-end banner on the home screen.
+ *  - Everyone: while the books are still on a year that has ended and is not
+ *    closed, new-year entries wait - dates stop at that year's last day.
+ *  - The people who keep the books: "the year ends in N days" in the last two
+ *    weeks (close it on time), and the link to close it.
  */
 export default function YearEndBanner() {
   const { can } = usePermissions();
   const allowed = can('books.view');
+  const company = useAuthStore((st) => st.company);
+  const held = company?.booksOpenThrough ? { label: company.booksOpenYear, endDay: company.booksOpenThrough } : null;
   const { data } = useQuery({
     queryKey: ['financial-years', 'status'],
     queryFn: async () => (await api.get('/v1/financial-years/status')).data.data,
@@ -21,6 +26,19 @@ export default function YearEndBanner() {
     staleTime: 10 * 60_000,
     retry: false,
   });
+  if (held && !allowed) {
+    return (
+      <div className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm">
+        <Lock className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
+        <div>
+          <p className="font-semibold">New-year entries start once {held.label} is closed</p>
+          <p className="text-muted-foreground">
+            Until the admin closes it, every entry is dated on or before {formatDate(held.endDay)}.
+          </p>
+        </div>
+      </div>
+    );
+  }
   if (!allowed || !data) return null;
 
   if (data.ended) {
@@ -30,10 +48,10 @@ export default function YearEndBanner() {
         <div className="flex items-start gap-3">
           <Lock className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
           <div className="text-sm">
-            <p className="font-semibold">{label} has ended - close the books</p>
+            <p className="font-semibold">{label} has ended - close it to start the new year</p>
             <p className="text-muted-foreground">
-              It ended on {formatDate(endDay)}. Until it is closed, only admins and accountants can
-              enter documents dated in it. Finish the checklist and close the year.
+              It ended on {formatDate(endDay)}. Until it is closed nobody can make new-year entries:
+              every entry is dated on or before {formatDate(endDay)}. Finish the checklist and close the year.
             </p>
           </div>
         </div>
@@ -59,7 +77,8 @@ export default function YearEndBanner() {
             {formatDate(endDay)})
           </p>
           <p className="text-muted-foreground">
-            Plan the stock count, clear draft documents and pending approvals.{' '}
+            Close it on time: after {formatDate(endDay)} no new-year entry can be made until it is closed. Plan the stock count,
+            clear draft documents and pending approvals.{' '}
             <Link to="/app/year-closing" className="font-medium text-brand-600 hover:underline">
               See the year-end checklist
             </Link>

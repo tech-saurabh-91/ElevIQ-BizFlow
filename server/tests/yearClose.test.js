@@ -67,16 +67,6 @@ beforeAll(async () => {
     await User.create({ companyId: company._id, name: 'Year Admin', email: 'admin@yearend.test', password: PASSWORD, role: 'COMPANY_ADMIN', isActive: true });
     await User.create({ companyId: company._id, name: 'Year Accountant', email: 'acc@yearend.test', password: PASSWORD, role: 'ACCOUNTANT', isActive: true });
     await User.create({ companyId: company._id, name: 'Year Manager', email: 'mgr@yearend.test', password: PASSWORD, role: 'MANAGER', isActive: true });
-    // A manager the admin allowed to finish last year's books.
-    await User.create({
-      companyId: company._id,
-      name: 'Trusted Manager',
-      email: 'mgr2@yearend.test',
-      password: PASSWORD,
-      role: 'MANAGER',
-      isActive: true,
-      accessOverrides: [{ permission: 'books.backdate', effect: 'ALLOW' }],
-    });
     const customer = await Customer.create({ companyId: company._id, name: 'March Kirana', code: 'CUS-1', phone: '9876543210', createdAt: new Date(`${prevStart}-12-01`) });
     const product = await Product.create({ companyId: company._id, name: 'Year Soap', sku: 'YSOAP', unit: 'PCS', gstRate: 18, sellingPrice: 100, mrp: 120, isActive: true });
     const godown = await Warehouse.create({ companyId: company._id, name: 'Main Godown', code: 'MAIN', type: 'MAIN', isDefault: true });
@@ -87,7 +77,6 @@ beforeAll(async () => {
   state.admin = await login('admin@yearend.test');
   state.accountant = await login('acc@yearend.test');
   state.manager = await login('mgr@yearend.test');
-  state.trusted = await login('mgr2@yearend.test');
 
   // Stock counted in March but entered today: it belongs to last year's closing stock.
   const adj = await request.post('/api/v1/inventory/adjustments').set(as(state.admin)).send({
@@ -137,30 +126,32 @@ describe('Financial year closing', () => {
     expect(acc.status).toBe(403);
   });
 
-  test('until it is closed, only allowed users can date documents in the ended year', async () => {
+  test('until the ended year is closed, entries stay in it - nobody can date one in the new year', async () => {
     const doc = { customerId: state.customerId, invoiceDate: inPrev('03-29'), items: [{ product: state.productId, qty: 1 }] };
+    // Last year is open to everyone with the normal permission (no special one).
     const manager = await request.post('/api/v1/invoices').set(as(state.manager)).send(doc);
-    expect(manager.status).toBe(423);
-    expect(manager.body.code).toBe('PREVIOUS_YEAR');
-    // Nor change last year's issued invoice.
-    const edit = await request.patch(`/api/v1/invoices/${state.invoice.id}`).set(as(state.manager)).send({ notes: 'changed' });
-    expect(edit.status).toBe(423);
-    // Today's date is fine for everyone.
-    const today = await request.post('/api/v1/invoices').set(as(state.manager)).send({ ...doc, invoiceDate: todayIn });
-    expect(today.status).toBe(201);
-    // A user given "books.backdate" (admin and accountant by default) may.
-    const trusted = await request.post('/api/v1/invoices').set(as(state.trusted)).send(doc);
-    expect(trusted.status).toBe(201);
-    for (const id of [today.body.data.id, trusted.body.data.id]) {
-      expect((await request.delete(`/api/v1/invoices/${id}`).set(as(state.admin))).status).toBe(200);
+    expect(manager.status).toBe(201);
+    // The new year waits for the close: not the manager, not even the admin.
+    for (const token of [state.manager, state.accountant, state.admin]) {
+      const today = await request.post('/api/v1/invoices').set(as(token)).send({ ...doc, invoiceDate: todayIn });
+      expect(today.status).toBe(423);
+      expect(today.body.code).toBe('YEAR_NOT_CLOSED');
     }
+    // Sent without a date, a new document counts as dated today.
+    const undated = await request.post('/api/v1/invoices').set(as(state.admin)).send({ customerId: state.customerId, items: [{ product: state.productId, qty: 1 }] });
+    expect(undated.body.code).toBe('YEAR_NOT_CLOSED');
+    // The app is told how far the books are open (forms stop there).
+    const me = await request.get('/api/v1/auth/me').set(as(state.manager));
+    expect(me.body.data.company).toMatchObject({ booksOpenThrough: `${prevStart + 1}-03-31` });
+    expect((await request.delete(`/api/v1/invoices/${manager.body.data.id}`).set(as(state.admin))).status).toBe(200);
   });
 
   test('the year-end status names the ended year still to close', async () => {
     const res = await request.get('/api/v1/financial-years/status').set(as(state.accountant));
     expect(res.status).toBe(200);
     expect(res.body.data.ended).toMatchObject({ tag: PREV, endDay: `${prevStart + 1}-03-31` });
-    expect(res.body.data).toMatchObject({ canBackdate: true, canClose: false });
+    expect(res.body.data).toMatchObject({ canClose: false, hold: { tag: PREV } });
+    expect(res.body.data.canBackdate).toBeUndefined();
     expect((await request.get('/api/v1/financial-years/status').set(as(state.manager))).status).toBe(403);
   });
 

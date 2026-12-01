@@ -18,6 +18,17 @@ import { ErrorAlert } from '@/components/ui/alert';
 import { formatDate, formatMoney } from '@/utils/format';
 import NewYearSetup from '@/components/company/new-year-setup';
 import { cn } from '@/utils/cn';
+import { useAuthStore } from '@/store/authStore';
+
+/** Closing or reopening moves the year the books are on: reload the company (dates, banner). */
+const refreshCompany = async () => {
+  try {
+    const { data } = await api.get('/v1/auth/me');
+    if (data?.data?.company) useAuthStore.setState({ company: data.data.company });
+  } catch {
+    /* the next page load picks it up */
+  }
+};
 
 const STATUS = {
   CLOSED: { label: 'Closed', tone: 'success', icon: Lock },
@@ -35,8 +46,9 @@ function CloseDialog({ year, onClose, onDone }) {
   });
   const close = useMutation({
     mutationFn: async () => (await api.post(`/v1/financial-years/${year.tag}/close`, { notes, force: warnings.length > 0 })).data,
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       toast.success(res.message || `${year.label} closed`);
+      await refreshCompany();
       onDone();
     },
   });
@@ -148,8 +160,9 @@ function ReopenDialog({ year, onClose, onDone }) {
   const [reason, setReason] = useState('');
   const reopen = useMutation({
     mutationFn: async () => (await api.post(`/v1/financial-years/${year.tag}/reopen`, { reason })).data,
-    onSuccess: (res) => {
+    onSuccess: async (res) => {
       toast.success(res.message || `${year.label} reopened`);
+      await refreshCompany();
       onDone();
     },
   });

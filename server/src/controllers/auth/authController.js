@@ -8,6 +8,7 @@ import { setRefreshCookie, clearRefreshCookie, verifyRefreshToken } from '../../
 import { UnauthorizedError } from '../../utils/errors.js';
 import { DEFAULT_PERMISSIONS } from '../../config/constants.js';
 import { audit, AUDIT_ACTIONS_LOCAL } from './_audit.js';
+import { workingYear } from '../../services/yearCloseService.js';
 
 /** Role lists per permission as this user sees them (their role added or taken out by their own access). */
 const permissionsForUser = (req) => {
@@ -83,6 +84,8 @@ export const companyLogin = asyncHandler(async (req, res) => {
 });
 
 export const companyMe = asyncHandler(async (req, res) => {
+  // Books still on an earlier year: new documents are dated on or before its end.
+  const held = req.company ? await workingYear(req.company).catch(() => null) : null;
   return success(res, {
     message: 'OK',
     data: {
@@ -102,6 +105,9 @@ export const companyMe = asyncHandler(async (req, res) => {
             country: req.company.address?.country || '',
             financialYearStartMonth: req.company.financialYearStartMonth,
             featureFlags: req.company.featureFlags,
+            booksClosedThrough: req.company.booksClosedThrough || '',
+            booksOpenThrough: held ? held.endDay : '',
+            booksOpenYear: held ? held.label : '',
             plan: req.company.plan,
           }
         : null,

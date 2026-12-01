@@ -3,6 +3,7 @@ import { Field, Input, Select } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/utils/cn';
 import { useCountries, useStates, useCities, findCountry, findState, postalCodeError } from '@/hooks/useLocations';
+import { useAuthStore } from '@/store/authStore';
 
 /** Group of fields with a small heading, rendered inside the master-data forms. */
 export function FormSection({ title, description, children, className }) {
@@ -243,7 +244,16 @@ export const dateInput = (value) => {
 };
 
 /** Today as an `<input type="date">` value (for min / max). */
-export const todayInput = () => localDay(new Date());
+/**
+ * Today as 'YYYY-MM-DD' - or, while the books are still on an earlier year
+ * that is not closed, that year's last day: new-year entries wait for the
+ * close (the server refuses them), so forms start and stop there.
+ */
+export const todayInput = () => {
+  const today = localDay(new Date());
+  const openThrough = useAuthStore.getState().company?.booksOpenThrough;
+  return openThrough && today > openThrough ? openThrough : today;
+};
 
 /** 'YYYY-MM-DD' shifted by n days (n may be negative). */
 export const shiftDateInput = (value, n) => {

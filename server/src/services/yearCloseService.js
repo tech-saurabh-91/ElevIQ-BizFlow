@@ -91,25 +91,49 @@ export const booksClosedError = (company) => {
 /** The current financial year of the company (by its own today). */
 export const currentYearOf = (company, now = new Date()) => fyOfDay(dayKey(now, tzOf(company)), company?.financialYearStartMonth || 4);
 
-/**
- * True when this date is in a year that has ended but is not closed yet.
- * Only users with "books.backdate" may enter or change such documents.
- */
-export const isPreviousYearDate = (company, date, now = new Date()) => {
-  if (!company || !date || isLockedDate(company, date)) return false;
+/** 'YYYY-MM-DD' of a date as the company sees it (a bare form day is already local). */
+const dayOf = (company, date) => {
+  if (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
   const parsed = date instanceof Date ? date : new Date(date);
-  if (Number.isNaN(parsed.getTime())) return false;
-  const day = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : dayKey(parsed, tzOf(company));
-  return day < currentYearOf(company, now).startDay;
+  return Number.isNaN(parsed.getTime()) ? null : dayKey(parsed, tzOf(company));
 };
 
-export const previousYearError = (company) => {
-  const current = currentYearOf(company);
-  const shown = dayjs(current.startDay).format('DD/MM/YYYY');
-  const ended = fyOfDay(dayjs(current.startDay).subtract(1, 'day').format('YYYY-MM-DD'), company.financialYearStartMonth || 4);
+/**
+ * The year the books are on: the oldest year with entries that is not
+ * closed. Entries go into this year only - a later year opens when this one
+ * is closed (for everyone; there is no way round it). Null when the books
+ * are on the current year (nothing to hold).
+ */
+export const workingYear = async (company, now = new Date()) => {
+  if (!company) return null;
+  const startMonth = company.financialYearStartMonth || 4;
+  const tz = tzOf(company);
+  const current = fyOfDay(dayKey(now, tz), startMonth);
+  let start;
+  if (company.booksClosedThrough) {
+    start = dayjs(company.booksClosedThrough).add(1, 'day').format('YYYY-MM-DD');
+  } else {
+    // The first entry decides (older data may be entered after the company joined).
+    start = await firstActivityDay(company);
+    if (!start) return null; // no entries yet: nothing to close
+  }
+  const fy = fyOfDay(start, startMonth);
+  return fy.startDay >= current.startDay ? null : fy;
+};
+
+
+/** True when this date is after the year the books are on (`year` from workingYear). */
+export const isAfterWorkingYear = (company, year, date) => {
+  if (!year || !date) return false;
+  const day = dayOf(company, date);
+  return Boolean(day) && day > year.endDay;
+};
+
+export const yearNotClosedError = (year) => {
+  const shown = dayjs(year.endDay).format('DD/MM/YYYY');
   return new AppError(
-    `${ended.label} has ended: only users allowed to enter previous-year documents (admin, accountant) can use a date before ${shown}. Use today's date, or ask your accountant to enter it.`,
-    { status: 423, code: 'PREVIOUS_YEAR', errors: [{ field: '_', message: `${ended.label} has ended` }] }
+    `${year.label} is not closed yet: entries dated after ${shown} start once it is closed (Year Closing, by the admin). Until then, date it on or before ${shown}.`,
+    { status: 423, code: 'YEAR_NOT_CLOSED', errors: [{ field: '_', message: `${year.label} is not closed yet` }] }
   );
 };
 
@@ -510,11 +534,14 @@ export const yearEndState = async (company, now = new Date()) => {
       ended = { tag: oldest.tag, label: oldest.label, endDay: oldest.endDay, daysSinceEnd: dayjs(today).diff(dayjs(oldest.endDay), 'day') };
     }
   }
+  const held = await workingYear(company, now);
   return {
     today,
     current: { tag: current.tag, label: current.label, endDay: current.endDay, daysLeft },
     dueSoon: daysLeft <= REMIND_DAYS_BEFORE,
     ended,
+    // New-year entries wait until this year is closed (everyone).
+    hold: held ? { tag: held.tag, label: held.label, endDay: held.endDay } : null,
   };
 };
 
