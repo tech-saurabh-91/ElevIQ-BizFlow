@@ -118,6 +118,8 @@ const moveReturnStock = async (req, note, warehouse, sign, reason) => {
       refType: 'CREDIT_NOTE',
       refId: note._id,
       refNo: note.creditNoteNo || '',
+      // Dated as the document (a late entry lands in its own day/year).
+      at: sign > 0 ? note.creditNoteDate : undefined,
       reason,
       movedBy: req.user.id,
       settings,

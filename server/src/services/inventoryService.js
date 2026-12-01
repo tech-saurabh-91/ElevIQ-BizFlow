@@ -12,6 +12,7 @@ import { nextSeries, getFinancialYearTag } from '../utils/numberSeries.js';
 import { getCompanyId } from '../middlewares/tenantContext.js';
 import { MOVEMENT_TYPES, PO_TRANSITIONS, TRANSFER_TRANSITIONS } from '../config/constants.js';
 import { baseQtyOf } from './catalogService.js';
+import { dayKey } from './fieldForceService.js';
 
 /**
  * Inventory domain rules (Phase 7).
@@ -112,6 +113,19 @@ const allowsNegative = (settings) => Boolean(settings?.order?.allowNegativeStock
  * @param {object} [input.settings] - cached tenant settings (for the negative-stock knob)
  * @returns {Promise<{movement, balance, product, previousQty, newQty}>}
  */
+/**
+ * When a movement happened: the document's date when that is an earlier day
+ * (a late entry - e.g. a year-end count posted on the next day - belongs to
+ * its own day, so the old year's closing stock includes it), else now.
+ */
+const movedAtFor = (at, settings) => {
+  if (!at) return new Date();
+  const when = new Date(at);
+  if (Number.isNaN(when.getTime())) return new Date();
+  const tz = settings?.timezone || 'Asia/Kolkata';
+  return dayKey(when, tz) < dayKey(new Date(), tz) ? when : new Date();
+};
+
 export const recordMovement = async ({
   product: productId,
   warehouse: warehouseId = null,
@@ -126,6 +140,7 @@ export const recordMovement = async ({
   movedBy = null,
   settings = null,
   reversal = false,
+  at = null,
 }) => {
   const delta = Number(qty || 0);
   if (!Number.isFinite(delta) || Math.abs(delta) < EPSILON) {
@@ -227,7 +242,7 @@ export const recordMovement = async ({
     reason,
     note,
     movedBy: movedBy || null,
-    movedAt: new Date(),
+    movedAt: movedAtFor(at, settings),
   });
 
   // Keep the company-wide total in lockstep. `Product.stock` is what order

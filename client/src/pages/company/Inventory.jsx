@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { ArrowDown, ArrowUp, AlertTriangle, Boxes, ClipboardList, Download, Eye, Layers, MoreHorizontal, Package, PackagePlus, Plus, Search, ShoppingCart, Trash2, TrendingUp, Truck, Warehouse, X, Upload } from 'lucide-react';
+import { ArrowDown, ArrowUp, AlertTriangle, Boxes, ClipboardCheck, ClipboardList, Download, Eye, Layers, MoreHorizontal, Package, PackagePlus, Plus, Search, ShoppingCart, Trash2, TrendingUp, Truck, Warehouse, X, Upload } from 'lucide-react';
 
 import api, { apiError } from '@/api/client';
 import { PageHeader } from '@/components/ui/page-header';
@@ -495,19 +495,26 @@ function MovementsTab() {
 // ===========================================================================
 // Adjustments (list + create)
 // ===========================================================================
-function AdjustmentsTab() {
+export function AdjustmentsTab({ mode = 'list' } = {}) {
   const [params, setParams] = useSearchParams();
   const setParam = useSetParam(params, setParams);
   const queryClient = useQueryClient();
   const { can } = usePermissions();
   const { lookups } = useLookups();
+  // "create" mode: the form is the whole screen (/app/inventory/adjustments/new).
+  const navigate = useNavigate();
+  const asPage = mode === 'create';
 
   const status = params.get('status') || '';
   const page = Number(params.get('page') || 1);
   const limit = Number(params.get('limit') || 20);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({ warehouse: '', reason: 'COUNT', notes: '', lines: [] });
+  const [dialogOpen, setCreateOpen] = useState(false);
+  const createOpen = asPage || dialogOpen;
+  const blankForm = () => ({ warehouse: '', reason: asPage ? params.get('reason') || 'COUNT' : 'COUNT', adjustmentDate: todayInput(), notes: '', lines: [] });
+  const [form, setForm] = useState(blankForm);
+  const openCreate = () => navigate('/app/inventory/adjustments/new');
+  const closeCreate = () => (asPage ? navigate('/app/inventory?tab=adjustments') : setCreateOpen(false));
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [action, setAction] = useState(null);
 
@@ -543,7 +550,8 @@ function AdjustmentsTab() {
     onSuccess: (payload) => {
       toast.success(payload?.message || 'Adjustment created');
       setCreateOpen(false);
-      setForm({ warehouse: '', reason: 'COUNT', notes: '', lines: [] });
+      setForm(blankForm());
+      if (asPage) navigate('/app/inventory?tab=adjustments');
       invalidate();
     },
     onError: (err) => toast.error(apiError(err).message),
@@ -569,6 +577,7 @@ function AdjustmentsTab() {
     createMutation.mutate({
       warehouse: form.warehouse,
       reason: form.reason,
+      adjustmentDate: form.adjustmentDate || undefined,
       notes: form.notes.trim() || undefined,
       items: form.lines.map((l) => ({
         product: l.product,
@@ -581,6 +590,8 @@ function AdjustmentsTab() {
 
   return (
     <div className="space-y-4">
+      {!asPage && (
+      <>
       <Card>
         <CardContent className="flex flex-wrap items-center justify-between gap-2 py-4">
           <div className="flex flex-wrap items-center gap-2">
@@ -605,10 +616,16 @@ function AdjustmentsTab() {
           </div>
 
           {canCreate && (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              New adjustment
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => navigate('/app/inventory/stock-count')}>
+                <ClipboardCheck className="h-4 w-4" />
+                Stock count
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" />
+                New adjustment
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -633,7 +650,7 @@ function AdjustmentsTab() {
             description="Use adjustments to correct counts, write off damage or record expiry."
             action={
               canCreate ? (
-                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Button size="sm" onClick={openCreate}>
                   <Plus className="h-4 w-4" />
                   New adjustment
                 </Button>
@@ -747,17 +764,22 @@ function AdjustmentsTab() {
         </Card>
       )}
 
-      <Dialog
+      </>
+      )}
+
+      <FormShell
+        asPage={asPage}
+        breadcrumbs={[{ label: 'Inventory', to: '/app/inventory' }, { label: 'Adjustments', to: '/app/inventory?tab=adjustments' }, { label: 'New' }]}
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={closeCreate}
         title="New stock adjustment"
-        description="Correct on-hand quantities. Posting writes a signed ledger movement per line."
+        description="Correct on-hand quantities: damage, expiry, found stock or opening stock. For a full physical count use Stock count."
         size="lg"
         dismissible={!createMutation.isPending}
         footer={
           <>
             {missingCost && <span className="mr-auto text-xs text-destructive">Enter the unit cost of each opening stock line</span>}
-            <Button variant="outline" onClick={() => setCreateOpen(false)} disabled={createMutation.isPending}>
+            <Button variant="outline" onClick={closeCreate} disabled={createMutation.isPending}>
               Cancel
             </Button>
             <Button
@@ -816,16 +838,30 @@ function AdjustmentsTab() {
             </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 block text-sm font-medium" htmlFor="adj-notes">
-              Notes
-            </label>
-            <Input
-              id="adj-notes"
-              value={form.notes}
-              onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-              placeholder="Why is this adjustment being made?"
-            />
+          <div className="grid gap-3 sm:grid-cols-[12rem_1fr]">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium" htmlFor="adj-date">
+                Date
+              </label>
+              <Input
+                id="adj-date"
+                type="date"
+                value={form.adjustmentDate}
+                max={todayInput()}
+                onChange={(e) => setForm((f) => ({ ...f, adjustmentDate: e.target.value }))}
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-sm font-medium" htmlFor="adj-notes">
+                Notes
+              </label>
+              <Input
+                id="adj-notes"
+                value={form.notes}
+                onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
+                placeholder="Why is this adjustment being made?"
+              />
+            </div>
           </div>
 
           <LineEditor
@@ -837,7 +873,7 @@ function AdjustmentsTab() {
             signed
           />
         </div>
-      </Dialog>
+      </FormShell>
 
       {action?.kind === 'post' && (
         <WorkflowDialog

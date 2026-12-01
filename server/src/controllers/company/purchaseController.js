@@ -643,6 +643,8 @@ const postGrnDoc = async (req, doc, settings, text = '') => {
       refType: 'GOODS_RECEIPT',
       refId: doc._id,
       refNo: doc.grnNo,
+      // Dated as the document (a late entry lands in its own day/year).
+      at: doc.grnDate,
       reason: 'Goods received',
       note: doc.invoiceNo ? `Bill ${doc.invoiceNo}` : '',
       unitCost: Number(line.unitCost || 0) / factor,

@@ -53,6 +53,9 @@ router.get(
 );
 
 // ---- Adjustments -----------------------------------------------------------
+// Physical stock count: the sheet (books as of the count day) and posting it.
+router.get('/stock-count', authorize('inventory.adjustments.manage'), ctrl.stockCountSheet);
+router.post('/stock-count', authorize('inventory.adjustments.manage'), ctrl.postStockCount);
 router.get('/adjustments', authorize('inventory.adjustments.view'), validate({ query: adjustmentListQuerySchema }), ctrl.listAdjustments);
 router.post(
   '/adjustments',

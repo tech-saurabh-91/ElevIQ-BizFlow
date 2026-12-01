@@ -41,6 +41,7 @@ const DOCUMENT_DATES = [
   'adjustmentDate',
   'transferDate',
   'expenseDate',
+  'countDate',
 ];
 
 const BOOKED = [
@@ -68,7 +69,7 @@ const routeOf = (path) => {
 
 /** New documents: POST to a list (the server dates them today when no date is sent). */
 const CREATES = new RegExp(
-  `^/(${['orders', 'invoices', 'credit-notes', 'payments', 'purchase-orders', 'goods-receipts', 'purchase-bills', 'supplier-payments', 'purchase-returns', 'inventory/adjustments', 'inventory/transfers', 'field-force/expenses'].join('|')})/?$`
+  `^/(${['orders', 'invoices', 'credit-notes', 'payments', 'purchase-orders', 'goods-receipts', 'purchase-bills', 'supplier-payments', 'purchase-returns', 'inventory/adjustments', 'inventory/stock-count', 'inventory/transfers', 'field-force/expenses'].join('|')})/?$`
 );
 
 /** Is this request blocked by `isBlocked` (a date rule)? */

@@ -650,6 +650,8 @@ export const createReturn = asyncHandler(async (req, res) => {
       refType: 'PURCHASE_RETURN',
       refId: doc._id,
       refNo: doc.returnNo,
+      // Dated as the document (a late entry lands in its own day/year).
+      at: doc.returnDate,
       reason: body.reason || 'Returned to supplier',
       // Out at what it came in at, so the average cost is undone.
       unitCost: line.unitPrice / line.unitFactor,

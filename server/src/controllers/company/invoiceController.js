@@ -382,6 +382,8 @@ const issueInvoice = async (req, invoice, note = '') => {
           refType: 'INVOICE',
           refId: invoice._id,
           refNo: invoice.invoiceNo || '',
+          // Dated as the document (a late entry lands in its own day/year).
+          at: invoice.invoiceDate,
           reason: warehouse.type === 'VAN' ? 'Van sale' : 'Direct sale',
           movedBy: req.user.id,
           settings,
@@ -419,6 +421,8 @@ const issueInvoice = async (req, invoice, note = '') => {
           refType: 'INVOICE',
           refId: invoice._id,
           refNo: invoice.invoiceNo || '',
+          // Dated as the document (a late entry lands in its own day/year).
+          at: invoice.invoiceDate,
           reason: isVan ? 'Van delivery against order' : 'Delivered against order',
           movedBy: req.user.id,
           settings,

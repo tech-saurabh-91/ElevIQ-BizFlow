@@ -24,6 +24,7 @@ import StockRequest from '../models/StockRequest.js';
 import Visit from '../models/Visit.js';
 import { AppError, ConflictError, NotFoundError } from '../utils/errors.js';
 import { dayKey, DEFAULT_TZ } from './fieldForceService.js';
+import Warehouse from '../models/Warehouse.js';
 
 /**
  * Financial year closing.
@@ -299,6 +300,14 @@ export const checklist = async (company, tag) => {
   ]);
   const mismatch = await balanceCheck(company._id);
   const negativeStock = yearEndStock.filter((x) => x.qty < -1e-9).map((x) => `${x.name || 'Product'}${x.warehouseName ? ` @ ${x.warehouseName}` : ''}: ${Math.round(x.qty * 10000) / 10000}`);
+  // Physical count: each active godown / van counted in the year's last month.
+  const countFrom = dayStart(dayjs(fy.endDay).subtract(30, 'day').format('YYYY-MM-DD'), tz);
+  const [stores, counted] = await Promise.all([
+    Warehouse.find({ isActive: { $ne: false }, type: { $ne: 'DAMAGED' } }).select('name code').lean(),
+    StockAdjustment.distinct('warehouse', { isCount: true, status: 'POSTED', adjustmentDate: { $gte: countFrom, $lt: end } }),
+  ]);
+  const countedSet = new Set(counted.map(String));
+  const uncounted = stores.filter((w) => !countedSet.has(String(w._id))).map((w) => `${w.name}${w.code ? ` (${w.code})` : ''}`);
   const item = (key, label, count, severity, to, hint, details) => ({ key, label, count, severity, to, hint, ...(details?.length ? { details: details.slice(0, 20) } : {}) });
   const items = [
     item('draftInvoices', 'Draft invoices', draftInvoices, 'warning', '/app/invoices?status=DRAFT', 'Issue or delete them - a draft dated in a closed year cannot be issued later.'),
@@ -344,7 +353,15 @@ export const checklist = async (company, tag) => {
     item('openPos', 'Purchase orders still open (they carry into the new year)', openPos, 'info', '/app/purchase-orders', 'Fine to keep: goods received later get new-year dates.'),
     item('unpaidExpenses', 'Approved expenses not paid yet', unpaidExpenses, 'info', '/app/expenses', 'Fine to keep: pay them in the new year.'),
     item('openVisits', 'Shop visits never checked out', openVisits, 'info', '/app/reports/visit-register?status=OPEN', 'Do not affect the books; the salesman checks out on the Sales visit screen.'),
-    item('stockCount', 'Physical stock count', 0, 'reminder', '/app/inventory', 'Count the godowns and vans and post any difference as a stock adjustment dated inside the year.'),
+    item(
+      'stockCount',
+      'Warehouses not counted at the year end',
+      uncounted.length,
+      'reminder',
+      `/app/inventory/stock-count?date=${fy.endDay}`,
+      'Count each godown and van (Stock count) and post it dated inside the year, in its last month. The difference becomes a stock adjustment.',
+      uncounted
+    ),
   ];
   return { year: fy, items, blocking: items.filter((i) => i.severity === 'warning' && i.count > 0).length };
 };

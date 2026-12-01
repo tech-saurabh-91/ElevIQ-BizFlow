@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import ExcelJS from 'exceljs';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc.js';
+import timezone from 'dayjs/plugin/timezone.js';
 
 import StockBalance from '../../models/StockBalance.js';
 import StockMovement from '../../models/StockMovement.js';
@@ -563,6 +565,8 @@ const postAdjustmentDoc = async (req, doc, settings, text = '') => {
       refType: 'ADJUSTMENT',
       refId: doc._id,
       refNo: doc.adjustmentNo,
+      // Dated as the document (a late entry lands in its own day/year).
+      at: doc.adjustmentDate,
       reason: line.reason || doc.reason,
       note: line.note || doc.notes || '',
       unitCost: Number(line.unitCost || 0),
@@ -1118,4 +1122,146 @@ export const openingStockImport = asyncHandler(async (req, res) => {
   if (result.imported) message = `Opening stock added for ${result.imported} products`;
   else if (result.errors.length) message = `${result.errors.length} problem(s) found, nothing was imported`;
   return success(res, { message, data: result });
+});
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+
+// ===========================================================================
+// Physical stock count
+// ===========================================================================
+const TZ_DEFAULT = 'Asia/Kolkata';
+const round3c = (n) => Math.round(Number(n || 0) * 1000) / 1000;
+
+/** What the books say a warehouse held at the end of `day`: now, less every movement after that day. */
+const bookStockOn = async (warehouseId, day, tz) => {
+  const end = dayjs.tz(day, tz).add(1, 'day').toDate();
+  const [balances, later] = await Promise.all([
+    StockBalance.find({ warehouse: warehouseId }).select('product qty').lean(),
+    StockMovement.aggregate([
+      { $match: { warehouse: new mongoose.Types.ObjectId(String(warehouseId)), movedAt: { $gte: end } } },
+      { $group: { _id: '$product', qty: { $sum: '$qty' } } },
+    ]),
+  ]);
+  const out = new Map(balances.map((b) => [String(b.product), Number(b.qty || 0)]));
+  later.forEach((m) => out.set(String(m._id), round3c((out.get(String(m._id)) || 0) - Number(m.qty || 0))));
+  return out;
+};
+
+const countDayOf = (raw, tz) => {
+  const today = dayjs().tz(tz).format('YYYY-MM-DD');
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(String(raw || '')) ? String(raw) : today;
+  if (day > today) throw new BadRequestError('A count cannot be dated in the future', 'VALIDATION_ERROR', [{ field: 'countDate', message: 'Not in the future' }]);
+  return day;
+};
+
+/**
+ * GET /inventory/stock-count?warehouse=&date=YYYY-MM-DD - the count sheet:
+ * every active product with what the books say the warehouse held at the end
+ * of that day (so a count taken on the last day of the year can be entered
+ * later). No costs: the counter only needs quantities.
+ */
+export const stockCountSheet = asyncHandler(async (req, res) => {
+  const tz = req.company?.timezone || TZ_DEFAULT;
+  const day = countDayOf(req.query.date, tz);
+  const warehouse = await Warehouse.findById(req.query.warehouse).lean();
+  if (!warehouse) throw new BadRequestError('Choose the warehouse to count', 'VALIDATION_ERROR');
+  const [stock, products] = await Promise.all([
+    bookStockOn(warehouse._id, day, tz),
+    Product.find({ isActive: { $ne: false } }).select('name sku unit').sort({ name: 1 }).lean(),
+  ]);
+  const rows = products.map((p) => ({ product: String(p._id), name: p.name, sku: p.sku || '', unit: p.unit || 'PCS', systemQty: round3c(stock.get(String(p._id)) || 0) }));
+  // Products the warehouse holds come first, then the rest (counted only if found).
+  rows.sort((a, b) => Number(b.systemQty !== 0) - Number(a.systemQty !== 0) || a.name.localeCompare(b.name));
+  const last = await StockAdjustment.findOne({ warehouse: warehouse._id, isCount: true, status: ADJUSTMENT_STATUS.POSTED })
+    .sort({ adjustmentDate: -1 })
+    .select('adjustmentNo adjustmentDate')
+    .lean();
+  return success(res, {
+    data: {
+      warehouse: { id: String(warehouse._id), name: warehouse.name, code: warehouse.code || '', type: warehouse.type },
+      date: day,
+      rows,
+      lastCount: last ? { no: last.adjustmentNo, date: last.adjustmentDate } : null,
+    },
+  });
+});
+
+/**
+ * POST /inventory/stock-count { warehouse, countDate, notes, counts: [{ product, counted }] }
+ * Posts the count: the books are compared again on the server (never the
+ * screen's figures), each difference becomes a line of a COUNT stock
+ * adjustment dated on the count day, and the whole sheet is kept with it.
+ * A count with no difference is still recorded (the warehouse is counted).
+ */
+export const postStockCount = asyncHandler(async (req, res) => {
+  const settings = await settingsOf(req);
+  const tz = req.company?.timezone || settings?.timezone || TZ_DEFAULT;
+  const day = countDayOf(req.body.countDate, tz);
+  const warehouse = await Warehouse.findById(req.body.warehouse).lean();
+  if (!warehouse) throw new BadRequestError('Choose the warehouse to count', 'VALIDATION_ERROR');
+
+  const counts = (req.body.counts || []).filter((c) => c && c.counted !== '' && c.counted !== null && c.counted !== undefined);
+  if (!counts.length) throw new BadRequestError('Enter the counted quantity of at least one product', 'VALIDATION_ERROR');
+  const bad = counts.find((c) => !(Number(c.counted) >= 0));
+  if (bad) throw new BadRequestError('Counted quantities cannot be negative', 'VALIDATION_ERROR');
+
+  const stock = await bookStockOn(warehouse._id, day, tz);
+  const products = await Product.find({ _id: { $in: counts.map((c) => c.product) } })
+    .select('name sku unit avgCost purchasePrice')
+    .lean();
+  const byId = new Map(products.map((p) => [String(p._id), p]));
+  const sheet = [];
+  const lines = [];
+  for (const c of counts) {
+    const p = byId.get(String(c.product));
+    if (!p) throw new BadRequestError('A counted product was not found', 'INVALID_REFERENCE');
+    const systemQty = round3c(stock.get(String(p._id)) || 0);
+    const countedQty = round3c(c.counted);
+    sheet.push({ product: p._id, name: p.name, sku: p.sku || '', unit: p.unit || 'PCS', systemQty, countedQty });
+    const diff = round3c(countedQty - systemQty);
+    if (diff !== 0) {
+      lines.push({ product: p._id, name: p.name, sku: p.sku || '', unit: p.unit || 'PCS', qty: diff, unitCost: Number(p.avgCost || 0) || Number(p.purchasePrice || 0), reason: '', note: '' });
+    }
+  }
+
+  const doc = new StockAdjustment({
+    warehouse: warehouse._id,
+    warehouseCode: warehouse.code || '',
+    warehouseName: warehouse.name || '',
+    reason: 'COUNT',
+    adjustmentDate: dayjs.tz(day, tz).toDate(),
+    notes: req.body.notes || `Physical stock count of ${warehouse.name}`,
+    items: lines,
+    isCount: true,
+    countSheet: sheet,
+    status: ADJUSTMENT_STATUS.DRAFT,
+    statusHistory: [],
+    source: 'WEB',
+  });
+  pushHistory(doc, ADJUSTMENT_STATUS.DRAFT, req, `Counted ${sheet.length} product(s)`);
+  doc.adjustmentNo = await nextAdjustmentNumber(req.companyId, settings, doc.adjustmentDate);
+  await doc.save();
+  if (lines.length) {
+    await postAdjustmentDoc(req, doc, settings, 'Stock count posted');
+  } else {
+    // Nothing to correct: the count itself is the record.
+    doc.status = ADJUSTMENT_STATUS.POSTED;
+    doc.postedAt = new Date();
+    doc.postedBy = req.user.id;
+    pushHistory(doc, ADJUSTMENT_STATUS.POSTED, req, 'Counted - matches the books');
+    await doc.save();
+  }
+  audit(req, {
+    action: AUDIT_ACTIONS.CREATE,
+    entityType: 'StockAdjustment',
+    entityId: doc._id,
+    entityLabel: labelOf(doc, 'adjustmentNo'),
+    description: `Stock count of ${warehouse.name} on ${day}: ${sheet.length} counted, ${lines.length} difference(s)`,
+  });
+  const full = await loadDoc(StockAdjustment, doc._id, { populate: POPULATE_ADJUSTMENT, label: 'Adjustment' });
+  return created(res, {
+    message: lines.length ? `Count posted: ${lines.length} difference(s) adjusted` : 'Count saved: everything matches the books',
+    data: toPlain(full),
+  });
 });

@@ -71,6 +71,8 @@ const SupplierPayments = lazy(() => import('@/pages/company/SupplierPayments'));
 const PurchaseReturns = lazy(() => import('@/pages/company/PurchaseReturns'));
 // Purchase documents on their own screens (new + detail), like orders and invoices.
 const PurchaseOrderNew = lazy(() => import('@/pages/company/PurchaseNew').then((m) => ({ default: m.PurchaseOrderNew })));
+const StockCount = lazy(() => import('@/pages/company/StockCount'));
+const AdjustmentNew = lazy(() => import('@/pages/company/AdjustmentNew'));
 const GoodsReceiptNew = lazy(() => import('@/pages/company/PurchaseNew').then((m) => ({ default: m.GoodsReceiptNew })));
 const PurchaseDocPage = lazy(() => import('@/pages/company/PurchaseDocPage'));
 const BookBillPage = lazy(() => import('@/pages/company/PurchaseBills').then((m) => ({ default: m.BookBillPage })));
@@ -326,6 +328,8 @@ export default function App() {
           {/* Statement of account of a customer or supplier (the server checks access by kind). */}
           <Route path="ledger/:kind/:id" element={<PartyLedger />} />
           <Route path="inventory" element={guard('inventory.view', <Inventory />)} />
+          <Route path="inventory/stock-count" element={guard('inventory.adjustments.manage', <StockCount />)} />
+          <Route path="inventory/adjustments/new" element={guard('inventory.adjustments.manage', <AdjustmentNew />)} />
 
           {/* Admin */}
           <Route path="users" element={guard('users.view', <Users />)} />

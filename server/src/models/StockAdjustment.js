@@ -58,6 +58,27 @@ const stockAdjustmentSchema = new mongoose.Schema(
     reason: { type: String, enum: ADJUSTMENT_REASONS, required: true, index: true },
 
     items: { type: [adjustmentItemSchema], default: [] },
+    /**
+     * A physical stock count: every product counted, with what the books said
+     * on the count date. The lines above are only the differences.
+     */
+    isCount: { type: Boolean, default: false, index: true },
+    countSheet: {
+      type: [
+        new mongoose.Schema(
+          {
+            product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product' },
+            name: { type: String, default: '' },
+            sku: { type: String, default: '' },
+            unit: { type: String, default: 'PCS' },
+            systemQty: { type: Number, default: 0 },
+            countedQty: { type: Number, default: 0 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     itemCount: { type: Number, default: 0, min: 0 },
     /** Net quantity change across all lines (sign preserved). */
     netQty: { type: Number, default: 0 },
