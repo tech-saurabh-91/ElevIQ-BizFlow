@@ -5,6 +5,7 @@ import Warehouse from '../../models/Warehouse.js';
 import StockBalance from '../../models/StockBalance.js';
 import Product from '../../models/Product.js';
 import VanAssignment from '../../models/VanAssignment.js';
+import Visit from '../../models/Visit.js';
 import Setting from '../../models/Setting.js';
 import { success, created } from '../../utils/apiResponse.js';
 import { asyncHandler } from '../../utils/asyncHandler.js';
@@ -282,7 +283,7 @@ export const closeDay = asyncHandler(async (req, res) => {
   if (req.user.role === COMPANY_ROLES.SALESMAN && day === todayIn(tz)) {
     const fieldDay = await fieldDayState(req);
     const blocked = fieldDay.required ? fieldDay.blocked : null;
-    if (blocked && blocked.code !== 'DAY_ENDED') {
+    if (blocked && blocked.code !== 'DAY_ENDED' && blocked.code !== 'DAY_CASHED_OUT') {
       const message =
         blocked.code === 'ATTENDANCE_REQUIRED' ? `Mark your attendance in for ${day} before submitting its day cashout.` : blocked.message;
       throw new AppError(message, { status: 409, code: blocked.code, details: { day: blocked.day || day } });
@@ -302,6 +303,20 @@ export const closeDay = asyncHandler(async (req, res) => {
   }
 
   const executive = await executiveOn(van._id, day, tz);
+  // Today's cashout is the final count of the day: no shop may still be
+  // checked in, or a sale could be booked after the cash was counted.
+  if (day === todayIn(tz)) {
+    const openVisit = await Visit.findOne({ salesman: { $in: [executive, req.user.id].filter(Boolean) }, status: 'IN_PROGRESS' })
+      .select('customerName')
+      .lean();
+    if (openVisit) {
+      throw new AppError(`Check out of ${openVisit.customerName} (Sales visit) before submitting the day cashout.`, {
+        status: 409,
+        code: 'VISIT_IN_PROGRESS',
+        details: { customerName: openVisit.customerName },
+      });
+    }
+  }
   const summary = await daySummary(van, day, { tz, executiveId: executive });
   const counted = new Map((req.body.counts || []).map((c) => [String(c.product), Number(c.counted)]));
   const errors = [];

@@ -211,7 +211,7 @@ export default function SalesVisit() {
       const message =
         e.code === 'GPS_REQUIRED' ? 'Your location is not available. Allow location access for this site in the browser (and turn on GPS), then try again.' : e.message;
       toast.error(message, { duration: ['OUTSIDE_GEOFENCE', 'GPS_REQUIRED'].includes(e.code) ? 6000 : 4000 });
-      if (['ATTENDANCE_REQUIRED', 'ATTENDANCE_OUT_PENDING', 'DAY_CASHOUT_PENDING', 'DAY_ENDED', 'NO_VAN'].includes(e.code)) day.refetch();
+      if (['ATTENDANCE_REQUIRED', 'ATTENDANCE_OUT_PENDING', 'DAY_CASHOUT_PENDING', 'DAY_ENDED', 'DAY_CASHED_OUT', 'NO_VAN'].includes(e.code)) day.refetch();
       // Someone else's view of the open shop is stale: reload it.
       if (e.code === 'VISIT_IN_PROGRESS') refresh();
     } finally {

@@ -145,7 +145,28 @@ describe('Van day cashout gates the mark out', () => {
     expect(noCash.status).toBe(409);
     expect(noCash.body.code).toBe('DAY_CASHOUT_REQUIRED');
 
+    // A shop still checked in: the cashout waits for the check-out.
+    const visit = await vik.post('/api/v1/beat-plans/check-in', { customerId: state.customer, location: NEAR });
+    expect(visit.status).toBe(201);
     const preview = (await vik.get(`/api/v1/vans/${state.van}/day-close`)).body.data;
+    const inShop = await vik.post(`/api/v1/vans/${state.van}/day-close`, { date: today(), cashDeposited: preview.cashExpected });
+    expect(inShop.status).toBe(409);
+    expect(inShop.body.code).toBe('VISIT_IN_PROGRESS');
+    expect((await vik.post(`/api/v1/field-force/visits/${visit.body.data.id}/check-out`, { location: NEAR, noOrderReason: 'SHOP_CLOSED' })).status).toBe(200);
+
+    const first = await vik.post(`/api/v1/vans/${state.van}/day-close`, { date: today(), cashDeposited: preview.cashExpected });
+    expect(first.status).toBe(201);
+
+    // Cashed out: nothing new today - no sale, no shop check-in.
+    const afterCash = await vik.post('/api/v1/invoices', { customerId: state.customer, items: [{ product: state.soap, qty: 1 }] });
+    expect(afterCash.status).toBe(409);
+    expect(afterCash.body.code).toBe('DAY_CASHED_OUT');
+    expect((await vik.post('/api/v1/beat-plans/check-in', { customerId: state.customer, location: NEAR })).body.code).toBe('DAY_CASHED_OUT');
+    expect((await vik.get('/api/v1/field-force/attendance/today')).body.data.fieldDay.blocked.code).toBe('DAY_CASHED_OUT');
+
+    // Rejected: the day opens again to correct and resubmit.
+    expect((await call(state.mona).post(`/api/v1/vans/day-closes/${first.body.data.id}/reject`, { reason: 'Recount the cash' })).status).toBe(200);
+    expect((await vik.get('/api/v1/field-force/attendance/today')).body.data.fieldDay.blocked).toBeNull();
     const cash = await vik.post(`/api/v1/vans/${state.van}/day-close`, { date: today(), cashDeposited: preview.cashExpected });
     expect(cash.status).toBe(201);
     expect(cash.body.data.status).toBe('SUBMITTED');

@@ -96,6 +96,18 @@ export const fieldDayState = async (req) => {
       blocked = { code: 'DAY_ENDED', message: 'Your day is marked out. New work starts tomorrow.' };
     }
   }
+  // Today's cashout counted the day's cash and stock: nothing new is booked
+  // after it. A rejected cashout opens the day again to correct and resubmit.
+  if (!blocked && cashout && ['SUBMITTED', 'APPROVED'].includes(cashout.status)) {
+    blocked = {
+      code: 'DAY_CASHED_OUT',
+      message:
+        cashout.status === 'APPROVED'
+          ? "Today's day cashout is approved - no new sales today. Mark out your attendance; new work starts tomorrow."
+          : "Today's day cashout is submitted - no new sales today. If the manager rejects it, you can work again and resubmit.",
+      day: cashout.day,
+    };
+  }
 
   return { required, tz, today: fmt(today, tz), attendance, previousOpen, cashout, unsettled, blocked, noVan };
 };
