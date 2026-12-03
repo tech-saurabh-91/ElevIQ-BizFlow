@@ -264,3 +264,48 @@ describe('Van-sale salesman without a van', () => {
     expect(after.fieldDay.blocked.code).toBe('ATTENDANCE_REQUIRED');
   });
 });
+
+describe('Salesman Cash Book report', () => {
+  const run = (token, query = {}) => call(token).get('/api/v1/reports/hub/run/salesman-cash', { from: today(), to: today(), ...query });
+  const rowOf = (res, name) => res.body.data.rows.find((r) => r.salesman === name);
+
+  test('collected, spent from cash, handed over, short - and what is still with the salesman', async () => {
+    // A UPI receipt goes to the company, not into the hand-over.
+    await inTenant(() =>
+      Payment.create({ paymentNo: 'RCT-UPI-1', customerId: state.customer, amount: 250, mode: 'UPI', status: 'RECEIVED', paymentDate: new Date(), collectedBy: state.vikId })
+    );
+    const res = await run(state.admin);
+    expect(res.status).toBe(200);
+    // 1000 cash; fuel 300 approved, food 200 rejected; 700 to hand over, 500 given: 200 short and still owed.
+    expect(rowOf(res, 'Vik Van')).toMatchObject({
+      van: 'VAN1',
+      cash: 1000,
+      other: 250,
+      approved: 300,
+      pending: 0,
+      rejected: 200,
+      toHandOver: 700,
+      handedOver: 500,
+      variance: -200,
+      withSalesman: 200,
+      status: 'Approved',
+    });
+    expect(rowOf(res, 'Vik Van').remarks).toMatch(/rejected - part of the hand-over · Short 200\.00 - in the salesman ledger/);
+    expect(res.body.data.summary.find((s) => s.label === 'Still with salesmen').value).toBe(200);
+  });
+
+  test('cash collected with no van has no cashout: flagged as still with the salesman', async () => {
+    const User = (await import('../src/models/User.js')).default;
+    const piaId = (await inTenant(() => User.findOne({ email: 'pia@vc.test' }).lean()))._id;
+    await inTenant(() => Payment.create({ paymentNo: 'RCT-PIA-1', customerId: state.customer, amount: 400, mode: 'CASH', status: 'RECEIVED', paymentDate: new Date(), collectedBy: piaId }));
+    const res = await run(state.admin, { status: 'ATTENTION' });
+    expect(rowOf(res, 'Pia')).toMatchObject({ van: '', cash: 400, toHandOver: 400, handedOver: null, withSalesman: 400, status: 'No van - no day cashout' });
+  });
+
+  test("a manager sees their team only; the salesman filter narrows it", async () => {
+    const team = await run(state.mona);
+    expect(team.body.data.rows.map((r) => r.salesman)).toEqual(['Vik Van']);
+    const one = await run(state.admin, { salesman: state.vikId });
+    expect(one.body.data.rows.map((r) => r.salesman)).toEqual(['Vik Van']);
+  });
+});

@@ -18,6 +18,9 @@ import SupplierPayment from '../models/SupplierPayment.js';
 import Target from '../models/Target.js';
 import Expense from '../models/Expense.js';
 import Visit from '../models/Visit.js';
+import VanDayClose from '../models/VanDayClose.js';
+import VanAssignment from '../models/VanAssignment.js';
+import Warehouse from '../models/Warehouse.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 import { lateMovementIds } from './yearCloseService.js';
 import { CUSTOMER_LEGS, SUPPLIER_LEGS } from './ledgerService.js';
@@ -1576,6 +1579,195 @@ const lowStockList = {
   },
 };
 
+// ===========================================================================
+// Salesman cash book
+// ===========================================================================
+
+const CASHOUT_LABEL = { SUBMITTED: 'Waiting approval', APPROVED: 'Approved', REJECTED: 'Rejected - resubmit' };
+
+/**
+ * One row per salesman per day: what they sold, the cash and other money they
+ * collected, the expenses they paid out of that cash, what they had to hand
+ * over, what they handed over in the day cashout, short or excess, and what
+ * is still with them. Covers the cases a manager chases: cashout not
+ * submitted, expense waiting or rejected, cash short, cash collected with no
+ * van (so no cashout at all).
+ */
+const salesmanCash = {
+  code: 'salesman-cash',
+  group: 'MIS',
+  title: 'Salesman Cash Book',
+  description:
+    'Day by day for each salesman: sales, cash and other collections, expenses paid from the cash, what was to be handed over, what was handed over, short or excess, and what is still with them.',
+  icon: 'Banknote',
+  requires: ['payments.view'],
+  filters: ['dateRange', 'salesman', 'status'],
+  statuses: [
+    ['', 'All days'],
+    ['ATTENTION', 'Needs attention'],
+  ],
+  run: async (p, ctx) => {
+    const { from, to, fromKey, toKey } = windowOf(p, ctx.tz);
+    const scope = scopeIdsOf(ctx);
+    const inScope = (id) => Boolean(id) && (!scope || scope.some((s) => String(s) === String(id))) && (!p.salesman || String(p.salesman) === String(id));
+    const only = p.salesman ? [oid(p.salesman)] : scope;
+    const who = (field) => (only ? { [field]: { $in: only } } : {});
+
+    const [invoices, payments, expenses, closes, spells] = await Promise.all([
+      Invoice.find({ invoiceDate: { $gte: from, $lt: to }, status: { $in: LIVE_INVOICE }, ...who('salesman') })
+        .select('salesman invoiceDate total balanceDue')
+        .lean(),
+      Payment.find({ paymentDate: { $gte: from, $lt: to }, status: 'RECEIVED', ...who('collectedBy') })
+        .select('collectedBy paymentDate amount mode')
+        .lean(),
+      Expense.find({ paidFromCash: true, vanDay: { $gte: fromKey, $lte: toKey }, status: { $ne: 'DRAFT' }, ...who('claimant') })
+        .select('claimant van vanDay amount approvedAmount status')
+        .lean(),
+      VanDayClose.find({ day: { $gte: fromKey, $lte: toKey } })
+        .select('warehouse executive closedBy day status cashCollected cashExpected cashDeposited cashVariance')
+        .lean(),
+      VanAssignment.find({}).select('warehouse executive fromDate toDate').lean(),
+    ]);
+
+    // Who drove a van on a day, and which van a salesman drove.
+    const covers = (s, day) => {
+      const start = startOfDay(day, ctx.tz);
+      const end = dayjs(start).add(1, 'day').toDate();
+      return new Date(s.fromDate) < end && (!s.toDate || new Date(s.toDate) >= start);
+    };
+    const driverOf = (van, day) => spells.find((s) => String(s.warehouse) === String(van) && covers(s, day))?.executive || null;
+    const vanOf = (salesman, day) => spells.find((s) => String(s.executive) === String(salesman) && covers(s, day))?.warehouse || null;
+
+    const rows = new Map();
+    const row = (salesman, day) => {
+      const key = `${salesman}|${day}`;
+      if (!rows.has(key)) {
+        rows.set(key, { salesman: String(salesman), day, van: null, sales: 0, unpaid: 0, cash: 0, other: 0, approved: 0, pending: 0, rejected: 0, close: null });
+      }
+      return rows.get(key);
+    };
+
+    invoices.forEach((d) => {
+      if (!d.salesman) return;
+      const r = row(d.salesman, dayKey(d.invoiceDate, ctx.tz));
+      r.sales += Number(d.total || 0);
+      r.unpaid += Number(d.balanceDue || 0);
+    });
+    payments.forEach((d) => {
+      if (!d.collectedBy) return;
+      const r = row(d.collectedBy, dayKey(d.paymentDate, ctx.tz));
+      if (d.mode === 'CASH') r.cash += Number(d.amount || 0);
+      else r.other += Number(d.amount || 0);
+    });
+    expenses.forEach((e) => {
+      const r = row(e.claimant, e.vanDay);
+      r.van = r.van || e.van;
+      if (e.status === 'SUBMITTED') r.pending += Number(e.amount || 0);
+      else if (e.status === 'REJECTED') r.rejected += Number(e.amount || 0);
+      else r.approved += Number(e.approvedAmount ?? e.amount ?? 0);
+    });
+    closes.forEach((c) => {
+      const exec = c.executive || driverOf(c.warehouse, c.day) || c.closedBy;
+      if (!inScope(exec)) return;
+      const r = row(exec, c.day);
+      r.close = c;
+      r.van = c.warehouse;
+    });
+
+    const list = [...rows.values()];
+    list.forEach((r) => {
+      r.van = r.van || vanOf(r.salesman, r.day);
+    });
+    const [people, vans] = await Promise.all([names(User, list.map((r) => r.salesman)), names(Warehouse, list.map((r) => r.van), 'code')]);
+    const today = dayKey(new Date(), ctx.tz);
+
+    const out = list
+      .filter((r) => inScope(r.salesman))
+      .map((r) => {
+        const c = r.close;
+        const cash = c ? Number(c.cashCollected || 0) : r.cash;
+        const toHandOver = c ? Number(c.cashExpected || 0) : r.cash - r.approved - r.pending;
+        const handedOver = c ? Number(c.cashDeposited || 0) : null;
+        const variance = c ? Number(c.cashVariance || 0) : null;
+        let status;
+        let withSalesman;
+        if (c) {
+          status = CASHOUT_LABEL[c.status] || c.status;
+          withSalesman = c.status === 'APPROVED' ? Math.max(0, -variance) : Math.max(0, toHandOver);
+        } else if (!r.van) {
+          status = cash ? 'No van - no day cashout' : '';
+          withSalesman = Math.max(0, cash);
+        } else {
+          status = toHandOver || r.approved || r.pending ? (r.day === today ? 'Not submitted yet (today)' : 'Not submitted') : '';
+          withSalesman = Math.max(0, toHandOver);
+        }
+        const remarks = [
+          r.pending ? `Expense ${r2(r.pending).toFixed(2)} waiting approval` : '',
+          r.rejected ? `Expense ${r2(r.rejected).toFixed(2)} rejected - part of the hand-over` : '',
+          variance < 0 ? `Short ${r2(-variance).toFixed(2)}${c.status === 'APPROVED' ? ' - in the salesman ledger' : ''}` : '',
+          variance > 0 ? `Excess ${r2(variance).toFixed(2)}` : '',
+          !c && !r.van && cash ? 'Cash collected without a van: no cashout records its hand-over' : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        return {
+          date: startOfDay(r.day, ctx.tz),
+          day: r.day,
+          salesman: people.get(r.salesman) || '',
+          van: vans.get(String(r.van)) || '',
+          sales: r2(r.sales),
+          unpaid: r2(r.unpaid),
+          cash: r2(cash),
+          other: r2(r.other),
+          approved: r2(r.approved),
+          pending: r2(r.pending),
+          rejected: r2(r.rejected),
+          toHandOver: r2(toHandOver),
+          handedOver: handedOver === null ? null : r2(handedOver),
+          variance: variance === null ? null : r2(variance),
+          withSalesman: r2(withSalesman),
+          status,
+          remarks,
+          attention: Boolean(withSalesman > 0 || r.pending || (variance && variance !== 0) || (c && c.status !== 'APPROVED')),
+        };
+      })
+      .filter((r) => r.sales || r.cash || r.other || r.approved || r.pending || r.rejected || r.handedOver !== null)
+      .filter((r) => p.status !== 'ATTENTION' || r.attention)
+      .sort((a, b) => a.day.localeCompare(b.day) || a.salesman.localeCompare(b.salesman))
+      .map(({ day, attention, ...r }) => r);
+
+    const columns = [
+      col('date', 'Date', 'date'),
+      col('salesman', 'Salesman'),
+      col('van', 'Van'),
+      col('sales', 'Sales', 'money'),
+      col('unpaid', 'Sold on credit (still due)', 'money'),
+      { ...col('cash', 'Cash collected', 'money'), tone: 'in' },
+      col('other', 'UPI / cheque / bank', 'money'),
+      col('approved', 'Expenses from cash - approved', 'money'),
+      col('pending', 'Expenses waiting', 'money'),
+      col('rejected', 'Expenses rejected', 'money'),
+      col('toHandOver', 'To hand over', 'money'),
+      col('handedOver', 'Handed over', 'money'),
+      col('variance', 'Short (-) / excess (+)', 'money'),
+      { ...col('withSalesman', 'Still with salesman', 'money'), tone: 'out' },
+      col('status', 'Day cashout'),
+      col('remarks', 'Remarks'),
+    ];
+    const t = totalsOf(out, columns);
+    const summary = [
+      { label: 'Cash collected', value: t.cash, tone: 'in' },
+      { label: 'Expenses paid from cash', value: r2(t.approved + t.pending) },
+      { label: 'Handed over', value: t.handedOver, strong: true },
+      { label: 'Still with salesmen', value: t.withSalesman, tone: 'out' },
+    ];
+    return finish(columns, out, {
+      summary,
+      note: 'To hand over = cash collected - expenses paid from it (approved or waiting). A rejected expense stays in the hand-over. Still with salesman = to hand over while the cashout is not approved, or the shortfall of an approved one. UPI / cheque / bank go straight to the company and are not handed over.',
+    });
+  },
+};
+
 export const REPORTS = [
   salesRegister,
   salesReturnRegister,
@@ -1598,6 +1790,7 @@ export const REPORTS = [
   slowMoving,
   gstSummary,
   salesmanPerformance,
+  salesmanCash,
   targetAchievement,
   customerList,
   productList,
