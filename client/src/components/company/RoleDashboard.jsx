@@ -4,6 +4,7 @@ import { ErrorState } from '@/components/ui/empty-state';
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import {
   AlarmClock,
+  AlertTriangle,
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
@@ -40,7 +41,7 @@ import { cn } from '@/utils/cn';
  * lists, under a greeting banner with quick actions.
  */
 
-const ICONS = { AlarmClock, Award, Boxes, ClipboardList, HandCoins, IndianRupee, Landmark, LineChart, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
+const ICONS = { AlarmClock, AlertTriangle, Award, Boxes, ClipboardList, HandCoins, IndianRupee, Landmark, LineChart, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
 
 // Tile colours by tone: gradient, icon chip.
 const TONE = {

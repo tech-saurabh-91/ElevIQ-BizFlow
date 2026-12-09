@@ -231,7 +231,11 @@ export default function ReportViewer() {
               <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{x.label}</p>
               {x.qty === null || x.qty === undefined ? (
                 // Money-only tile (e.g. Profit & Loss).
-                x.value !== undefined && <p className={cn('mt-1 text-lg font-bold tabular-nums', TONE_TEXT[x.tone])}>{money(x.value)}</p>
+                x.value !== undefined ? (
+                  <p className={cn('mt-1 text-lg font-bold tabular-nums', TONE_TEXT[x.tone])}>{money(x.value)}</p>
+                ) : (
+                  <p className="mt-1 text-lg font-bold text-muted-foreground">—</p>
+                )
               ) : (
                 <>
                   <p className={cn('mt-1 text-lg font-bold tabular-nums', TONE_TEXT[x.tone])}>{formatNumber(x.qty)}</p>

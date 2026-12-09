@@ -2064,6 +2064,567 @@ const stockCover = {
   },
 };
 
+const RFM_SEGMENTS = {
+  CHAMPIONS: 'Champions',
+  LOYAL: 'Loyal',
+  PROMISING: 'Promising',
+  NEEDS_ATTENTION: 'Needs attention',
+  AT_RISK: 'At risk - big buyers gone quiet',
+  HIBERNATING: 'Hibernating',
+  LOST: 'Lost',
+};
+const RFM_ORDER = Object.keys(RFM_SEGMENTS);
+
+/** 1-5 by where a value sits among the others (mid-rank, so ties score alike). */
+const quintile = (values) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  return (v) => {
+    if (!n) return 1;
+    const lower = sorted.filter((x) => x < v).length;
+    const equal = sorted.filter((x) => x === v).length;
+    return Math.min(5, 1 + Math.floor(((lower + equal / 2) / n) * 5));
+  };
+};
+const recencyScore = (days) => (days <= 15 ? 5 : days <= 30 ? 4 : days <= 60 ? 3 : days <= 90 ? 2 : 1);
+const rfmSegment = (r, fm) => {
+  if (r >= 4) return fm >= 4 ? 'CHAMPIONS' : fm >= 3 ? 'LOYAL' : 'PROMISING';
+  if (r === 3) return fm >= 3 ? 'LOYAL' : 'NEEDS_ATTENTION';
+  if (fm >= 3) return 'AT_RISK';
+  return r === 2 ? 'HIBERNATING' : 'LOST';
+};
+
+/**
+ * RFM segmentation over the last 12 months: Recency (days since the last
+ * bill), Frequency (bills) and Monetary (value), each scored 1-5, then
+ * grouped into segments the sales team can act on.
+ */
+const customerRfm = {
+  code: 'customer-rfm',
+  group: 'MIS',
+  title: 'Customer RFM Segments',
+  description: 'Customers grouped by how recently, how often and how much they buy (last 12 months): Champions, Loyal, Promising, At risk, Hibernating, Lost.',
+  icon: 'Target',
+  requires: ['invoices.view', 'customers.view'],
+  filters: ['salesman', 'status'],
+  statuses: [['', 'All segments'], ...Object.entries(RFM_SEGMENTS)],
+  run: async (p, ctx) => {
+    const companyId = oid(ctx.companyId);
+    const scopeIds = scopeIdsOf(ctx);
+    const owner = p.salesman ? { assignedTo: oid(p.salesman) } : scopeIds ? { assignedTo: { $in: scopeIds } } : {};
+    const now = new Date();
+    const since = dayjs(now).subtract(365, 'day').toDate();
+    const [customers, sales, dues] = await Promise.all([
+      Customer.find({ ...owner, isActive: { $ne: false } }).select('name assignedTo route').lean(),
+      Invoice.aggregate([
+        { $match: { companyId, isDeleted: { $ne: true }, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: since } } },
+        { $group: { _id: '$customerId', last: { $max: '$invoiceDate' }, bills: { $sum: 1 }, value: { $sum: '$total' } } },
+      ]),
+      Invoice.aggregate([
+        { $match: { companyId, isDeleted: { $ne: true }, status: { $in: LIVE_INVOICE }, balanceDue: { $gt: 0 } } },
+        { $group: { _id: '$customerId', due: { $sum: '$balanceDue' } } },
+      ]),
+    ]);
+    const mine = new Map(customers.map((c) => [String(c._id), c]));
+    const bought = sales.filter((s) => mine.has(String(s._id)));
+    const dueBy = new Map(dues.map((d) => [String(d._id), d.due]));
+    const fScore = quintile(bought.map((s) => s.bills));
+    const mScore = quintile(bought.map((s) => s.value));
+    const [people, routes] = await Promise.all([names(User, customers.map((c) => c.assignedTo)), names(Route, customers.map((c) => c.route))]);
+    const all = bought.map((s) => {
+      const c = mine.get(String(s._id));
+      const days = Math.floor((now - new Date(s.last)) / 86400000);
+      const r = recencyScore(days);
+      const f = fScore(s.bills);
+      const m = mScore(s.value);
+      const seg = rfmSegment(r, Math.round((f + m) / 2));
+      return {
+        seg,
+        customer: c.name,
+        salesman: people.get(String(c.assignedTo)) || '',
+        route: routes.get(String(c.route)) || '',
+        segment: RFM_SEGMENTS[seg],
+        lastBought: s.last,
+        daysSince: days,
+        bills: s.bills,
+        value: r2(s.value),
+        avgBill: r2(s.value / s.bills),
+        rfm: `${r}-${f}-${m}`,
+        due: r2(dueBy.get(String(s._id))),
+      };
+    });
+    const rows = all
+      .filter((x) => !p.status || x.seg === p.status)
+      .sort((a, b) => RFM_ORDER.indexOf(a.seg) - RFM_ORDER.indexOf(b.seg) || b.value - a.value)
+      .map(({ seg, ...x }) => x);
+    const group = (...segs) => {
+      const list = all.filter((x) => segs.includes(x.seg));
+      return { n: list.length, value: r2(list.reduce((t, x) => t + x.value, 0)) };
+    };
+    const best = group('CHAMPIONS', 'LOYAL');
+    const risk = group('AT_RISK', 'NEEDS_ATTENTION');
+    const fresh = group('PROMISING');
+    const gone = group('HIBERNATING', 'LOST');
+    const columns = [
+      col('customer', 'Customer'),
+      col('salesman', 'Salesman'),
+      col('route', 'Route'),
+      col('segment', 'Segment'),
+      col('lastBought', 'Last bought', 'date'),
+      noTotal(col('daysSince', 'Days since', 'number')),
+      col('bills', 'Bills (12 months)', 'number'),
+      { ...col('value', 'Bought (12 months)', 'money'), tone: 'in' },
+      noTotal(col('avgBill', 'Avg bill', 'money')),
+      col('rfm', 'R-F-M score'),
+      col('due', 'Outstanding', 'money'),
+    ];
+    return finish(columns, rows, {
+      summary: [
+        { label: `Champions + loyal (${best.n})`, value: best.value, tone: 'in', strong: true, cost: false },
+        { label: `At risk + needs attention (${risk.n})`, value: risk.value, tone: 'out', cost: false },
+        { label: `Promising (${fresh.n})`, value: fresh.value, cost: false },
+        { label: `Hibernating + lost (${gone.n})`, value: gone.value, cost: false },
+      ],
+      note: 'Last 12 months of issued invoices. R (recency) = 5 within 15 days, 4 within 30, 3 within 60, 2 within 90, else 1. F (bills) and M (value) = 1-5 by rank among the customers shown (5 = top fifth). Champions: recent and top buyers; At risk: bought well but not lately - call them first. Customers who never bought are in Customer Health.',
+    });
+  },
+};
+
+/**
+ * Profit per customer, not just sales: what was sold, discounts, returns, the
+ * cost of what stayed sold, gross profit and margin, what they owe and how
+ * many days of sales that is (DSO).
+ */
+const customerProfitability = {
+  code: 'customer-profitability',
+  group: 'MIS',
+  title: 'Customer Profitability',
+  description: 'Gross profit and margin per customer after discounts and returns, with what they owe and how many days they take to pay (DSO).',
+  icon: 'Scale',
+  requires: ['invoices.view', 'products.cost.view'],
+  filters: ['dateRange', 'salesman'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true } };
+    const rep = p.salesman ? { salesman: oid(p.salesman) } : ownScope(ctx);
+    const [sold, notes, dues] = await Promise.all([
+      Invoice.aggregate([
+        { $match: { ...live, ...rep, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: from, $lt: to } } },
+        {
+          $project: {
+            customerId: 1,
+            total: 1,
+            discountTotal: 1,
+            sales: { $sum: '$items.taxableAmount' },
+            cost: { $sum: { $map: { input: '$items', as: 'i', in: { $multiply: [{ $ifNull: ['$$i.costPrice', 0] }, '$$i.qty'] } } } },
+          },
+        },
+        { $group: { _id: '$customerId', bills: { $sum: 1 }, billed: { $sum: '$total' }, discount: { $sum: '$discountTotal' }, sales: { $sum: '$sales' }, cost: { $sum: '$cost' } } },
+      ]),
+      CreditNote.find({ ...live, ...rep, status: 'ISSUED', creditNoteDate: { $gte: from, $lt: to } }).select('customerId invoice taxableTotal items.invoiceItemId items.qty').lean(),
+      Invoice.aggregate([
+        { $match: { ...live, status: { $in: LIVE_INVOICE }, balanceDue: { $gt: 0 } } },
+        { $group: { _id: '$customerId', due: { $sum: '$balanceDue' } } },
+      ]),
+    ]);
+    // The cost of what came back, at the cost it was sold at.
+    const sourceInvoices = await Invoice.find({ _id: { $in: notes.map((n) => n.invoice) } }).select('items._id items.costPrice').lean();
+    const costOfLine = new Map(sourceInvoices.flatMap((inv) => inv.items.map((i) => [String(i._id), Number(i.costPrice || 0)])));
+    const back = new Map();
+    notes.forEach((n) => {
+      const k = String(n.customerId);
+      const t = back.get(k) || { value: 0, cost: 0 };
+      t.value += Number(n.taxableTotal || 0);
+      t.cost += (n.items || []).reduce((s, i) => s + Number(i.qty || 0) * (costOfLine.get(String(i.invoiceItemId)) || 0), 0);
+      back.set(k, t);
+    });
+    const dueBy = new Map(dues.map((d) => [String(d._id), d.due]));
+    const soldBy = new Map(sold.map((x) => [String(x._id), x]));
+    const ids = [...new Set([...sold.map((s) => String(s._id)), ...back.keys()])];
+    const customers = await Customer.find({ _id: { $in: ids } }).select('name assignedTo').lean();
+    const meta = new Map(customers.map((c) => [String(c._id), c]));
+    const people = await names(User, customers.map((c) => c.assignedTo));
+    const days = Math.max(1, Math.round((to - from) / 86400000));
+    const rows = ids
+      .map((id) => {
+        const s = soldBy.get(id) || { bills: 0, billed: 0, discount: 0, sales: 0, cost: 0 };
+        const b = back.get(id) || { value: 0, cost: 0 };
+        const netSales = r2(s.sales - b.value);
+        const cost = r2(s.cost - b.cost);
+        const grossProfit = r2(netSales - cost);
+        const due = r2(dueBy.get(id));
+        const perDay = s.billed / days;
+        return {
+          customer: meta.get(id)?.name || 'Deleted customer',
+          salesman: people.get(String(meta.get(id)?.assignedTo)) || '',
+          bills: s.bills,
+          sales: r2(s.sales),
+          discount: r2(s.discount),
+          returns: r2(b.value),
+          netSales,
+          cost,
+          grossProfit,
+          marginPercent: pct(grossProfit, netSales),
+          due,
+          dso: perDay > 0 ? Math.round(due / perDay) : null,
+        };
+      })
+      .sort((a, b) => b.grossProfit - a.grossProfit);
+    const columns = [
+      col('customer', 'Customer'),
+      col('salesman', 'Salesman'),
+      col('bills', 'Bills', 'number'),
+      col('sales', 'Sales (before tax)', 'money'),
+      col('discount', 'Discount given', 'money'),
+      col('returns', 'Returns', 'money'),
+      { ...col('netSales', 'Net sales', 'money'), tone: 'in' },
+      col('cost', 'Cost', 'money'),
+      col('grossProfit', 'Gross profit', 'money'),
+      noTotal(col('marginPercent', 'Margin %', 'percent')),
+      col('due', 'Outstanding', 'money'),
+      noTotal(col('dso', 'Days to pay (DSO)', 'number')),
+    ];
+    const out = finish(columns, rows);
+    out.totals.marginPercent = pct(out.totals.grossProfit, out.totals.netSales);
+    const billed = sold.reduce((t, s) => t + s.billed, 0);
+    out.totals.dso = billed > 0 ? Math.round(out.totals.due / (billed / days)) : null;
+    const lossMakers = rows.filter((r) => r.grossProfit < 0).length;
+    out.summary = [
+      { label: 'Net sales', value: out.totals.netSales, strong: true, cost: false },
+      { label: 'Gross profit', value: out.totals.grossProfit, tone: 'in' },
+      { label: 'Margin %', qty: out.totals.marginPercent },
+      { label: 'Customers at a loss', qty: lossMakers, tone: lossMakers ? 'out' : undefined },
+    ];
+    out.note = `Net sales = sales before tax less returns (issued credit notes) in the period; cost of returns is taken back at the cost it was sold at. DSO = outstanding today ÷ average daily billing in the period (${days} days).`;
+    return out;
+  },
+};
+
+const OPEN_ORDER = ['PENDING_APPROVAL', 'CONFIRMED', 'PARTIALLY_INVOICED'];
+const FILL_GROUPS = [
+  ['salesman', 'Salesman'],
+  ['customer', 'Customer'],
+];
+
+/**
+ * How much of what was ordered got billed: fill rate by quantity and value,
+ * order -> invoice conversion, open orders and their age, and cancellations.
+ */
+const orderFulfilment = {
+  code: 'order-fulfilment',
+  group: 'MIS',
+  title: 'Order Fill Rate & Conversion',
+  description: 'Ordered against billed: fill rate by quantity and value, orders converted to invoices, open orders and how old they are, cancelled and rejected orders.',
+  icon: 'Truck',
+  requires: ['orders.view'],
+  filters: ['dateRange', 'groupBy', 'salesman'],
+  groupBy: FILL_GROUPS,
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const groupBy = FILL_GROUPS.some(([g]) => g === p.groupBy) ? p.groupBy : 'salesman';
+    const field = groupBy === 'customer' ? 'customerId' : 'salesman';
+    const week = dayjs().subtract(7, 'day').toDate();
+    const orders = await Order.find({
+      companyId: oid(ctx.companyId),
+      isDeleted: { $ne: true },
+      status: { $ne: 'DRAFT' },
+      orderDate: { $gte: from, $lt: to },
+      ...(p.salesman ? { salesman: oid(p.salesman) } : ownScope(ctx)),
+    })
+      .select('salesman customerId customerName status orderDate total invoicedQty invoicedAmount items.qty cancelReason rejectionReason')
+      .lean();
+    const acc = new Map();
+    const reasons = new Map();
+    orders.forEach((o) => {
+      const k = String(o[field] || '');
+      const t = acc.get(k) || { name: o.customerName, orders: 0, dropped: 0, value: 0, billedValue: 0, qty: 0, billedQty: 0, converted: 0, open: 0, old: 0 };
+      t.orders += 1;
+      if (['CANCELLED', 'REJECTED'].includes(o.status)) {
+        t.dropped += 1;
+        const why = (o.cancelReason || o.rejectionReason || 'No reason given').trim();
+        reasons.set(why, (reasons.get(why) || 0) + 1);
+      } else {
+        const qty = (o.items || []).reduce((s, i) => s + Number(i.qty || 0), 0);
+        t.value += Number(o.total || 0);
+        t.billedValue += Math.min(Number(o.invoicedAmount || 0), Number(o.total || 0));
+        t.qty += qty;
+        t.billedQty += Math.min(Number(o.invoicedQty || 0), qty);
+        if (Number(o.invoicedQty || 0) > 0 || ['FULLY_INVOICED', 'DISPATCHED', 'DELIVERED'].includes(o.status)) t.converted += 1;
+        if (OPEN_ORDER.includes(o.status)) {
+          t.open += 1;
+          if (new Date(o.orderDate) < week) t.old += 1;
+        }
+      }
+      acc.set(k, t);
+    });
+    const reps = groupBy === 'salesman' ? await names(User, [...acc.keys()]) : null;
+    const rows = [...acc.entries()]
+      .map(([k, t]) => {
+        const live = t.orders - t.dropped;
+        return {
+          name: reps ? reps.get(k) || 'Not assigned' : t.name,
+          orders: t.orders,
+          dropped: t.dropped,
+          converted: t.converted,
+          conversion: pct(t.converted, live),
+          value: r2(t.value),
+          billedValue: r2(t.billedValue),
+          valueFill: pct(t.billedValue, t.value),
+          qty: r2(t.qty),
+          billedQty: r2(t.billedQty),
+          qtyFill: pct(t.billedQty, t.qty),
+          open: t.open,
+          old: t.old,
+        };
+      })
+      .sort((a, b) => b.value - a.value);
+    const columns = [
+      col('name', groupBy === 'customer' ? 'Customer' : 'Salesman'),
+      col('orders', 'Orders', 'number'),
+      col('dropped', 'Cancelled / rejected', 'number'),
+      col('converted', 'Billed (any part)', 'number'),
+      noTotal(col('conversion', 'Conversion', 'percent')),
+      col('value', 'Ordered value', 'money'),
+      { ...col('billedValue', 'Billed value', 'money'), tone: 'in' },
+      noTotal(col('valueFill', 'Fill rate (value)', 'percent')),
+      col('qty', 'Ordered qty', 'number'),
+      col('billedQty', 'Billed qty', 'number'),
+      noTotal(col('qtyFill', 'Fill rate (qty)', 'percent')),
+      col('open', 'Still open', 'number'),
+      { ...col('old', 'Open over 7 days', 'number'), tone: 'out' },
+    ];
+    const out = finish(columns, rows);
+    const t = out.totals;
+    Object.assign(t, { conversion: pct(t.converted, t.orders - t.dropped), valueFill: pct(t.billedValue, t.value), qtyFill: pct(t.billedQty, t.qty) });
+    const topReasons = [...reasons.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
+    out.summary = [
+      { label: 'Fill rate (qty) %', qty: t.qtyFill, tone: 'in', strong: true },
+      { label: 'Order → invoice conversion %', qty: t.conversion },
+      { label: 'Open over 7 days', qty: t.old || 0, tone: t.old ? 'out' : undefined },
+      { label: 'Cancelled / rejected', qty: t.dropped || 0 },
+    ];
+    out.note = `Orders booked in the period (drafts left out). Fill rate = billed ÷ ordered (cancelled and rejected orders left out). Conversion = orders billed at least in part ÷ live orders.${topReasons.length ? ` Top reasons for cancelling: ${topReasons.map(([w, n]) => `${w} (${n})`).join(', ')}.` : ''}`;
+    return out;
+  },
+};
+
+const FLOW_GROUPS = [
+  ['week', 'Week'],
+  ['month', 'Month'],
+  ['day', 'Day'],
+];
+
+/**
+ * Money in against money out per day, week or month: receipts from
+ * customers (cash and bank), payments to suppliers and expenses paid, the
+ * net and the running net for the period.
+ */
+const cashFlow = {
+  code: 'cash-flow',
+  group: 'MIS',
+  title: 'Cash Flow',
+  description: 'Money in (customer receipts, cash and bank) against money out (supplier payments, expenses paid) per day, week or month, with the net and running net.',
+  icon: 'ArrowLeftRight',
+  requires: ['payments.view', 'supplierpayments.view'],
+  filters: ['dateRange', 'groupBy'],
+  groupBy: FLOW_GROUPS,
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const groupBy = FLOW_GROUPS.some(([g]) => g === p.groupBy) ? p.groupBy : 'week';
+    const live = { companyId: oid(ctx.companyId), isDeleted: { $ne: true } };
+    const daily = (Model, match, dateField, extra = {}) =>
+      Model.aggregate([
+        { $match: { ...live, ...match, [dateField]: { $gte: from, $lt: to } } },
+        { $group: { _id: { day: { $dateToString: { format: '%Y-%m-%d', date: `$${dateField}`, timezone: ctx.tz } }, ...extra }, v: { $sum: '$amount' } } },
+      ]);
+    const withExpenses = ctx.can('fieldforce.expenses.view');
+    const [receipts, paid, expenses] = await Promise.all([
+      daily(Payment, { status: 'RECEIVED' }, 'paymentDate', { cash: { $eq: ['$mode', 'CASH'] } }),
+      daily(SupplierPayment, { status: 'POSTED' }, 'paymentDate'),
+      withExpenses ? daily(Expense, { status: 'PAID', paidAt: { $ne: null } }, 'paidAt') : Promise.resolve([]),
+    ]);
+    const keyOf = (day) => {
+      const d = dayjs(day);
+      if (groupBy === 'day') return day;
+      if (groupBy === 'month') return day.slice(0, 7);
+      return d.subtract((d.day() + 6) % 7, 'day').format('YYYY-MM-DD'); // weeks start on Monday
+    };
+    const labelOf = (key) => {
+      if (groupBy === 'month') return dayjs(`${key}-01`).format('MMM YYYY');
+      if (groupBy === 'day') return dayjs(key).format('DD MMM YYYY');
+      return `Week of ${dayjs(key).format('DD MMM')}`;
+    };
+    const acc = new Map();
+    const row = (day) => {
+      const k = keyOf(day);
+      if (!acc.has(k)) acc.set(k, { key: k, cashIn: 0, bankIn: 0, suppliers: 0, expenses: 0 });
+      return acc.get(k);
+    };
+    receipts.forEach((x) => (row(x._id.day)[x._id.cash ? 'cashIn' : 'bankIn'] += x.v));
+    paid.forEach((x) => (row(x._id.day).suppliers += x.v));
+    expenses.forEach((x) => (row(x._id.day).expenses += x.v));
+    let running = 0;
+    const rows = [...acc.values()]
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((x) => {
+        const moneyIn = x.cashIn + x.bankIn;
+        const moneyOut = x.suppliers + x.expenses;
+        running += moneyIn - moneyOut;
+        return {
+          period: labelOf(x.key),
+          cashIn: r2(x.cashIn),
+          bankIn: r2(x.bankIn),
+          moneyIn: r2(moneyIn),
+          suppliers: r2(x.suppliers),
+          expenses: r2(x.expenses),
+          moneyOut: r2(moneyOut),
+          net: r2(moneyIn - moneyOut),
+          running: r2(running),
+        };
+      });
+    const columns = [
+      col('period', groupBy === 'month' ? 'Month' : groupBy === 'day' ? 'Day' : 'Week'),
+      col('cashIn', 'Received in cash', 'money'),
+      col('bankIn', 'Received in bank / UPI / cheque', 'money'),
+      { ...col('moneyIn', 'Money in', 'money'), tone: 'in' },
+      col('suppliers', 'Paid to suppliers', 'money'),
+      ...(withExpenses ? [col('expenses', 'Expenses paid', 'money')] : []),
+      { ...col('moneyOut', 'Money out', 'money'), tone: 'out' },
+      col('net', 'Net', 'money'),
+      noTotal(col('running', 'Running net', 'money')),
+    ];
+    const out = finish(columns, rows);
+    out.summary = [
+      { label: 'Money in', value: out.totals.moneyIn || 0, tone: 'in', cost: false },
+      { label: 'Money out', value: out.totals.moneyOut || 0, tone: 'out', cost: false },
+      { label: 'Net', value: out.totals.net || 0, strong: true, cost: false },
+      { label: `Net per ${groupBy}`, value: rows.length ? r2((out.totals.net || 0) / rows.length) : 0, cost: false },
+    ];
+    out.note = 'Receipts that are received (not bounced or cancelled), supplier payments that are posted, and expense claims marked paid (on the day they were paid). Purchase bills and sales on credit are not money yet - see the ageing reports.';
+    return out;
+  },
+};
+
+/**
+ * The business in one table: the chosen dates against the same dates last
+ * month and last year - sales, returns, profit, bills, outlets, orders,
+ * collections, purchases, payments, expenses and new customers.
+ */
+const periodComparison = {
+  code: 'period-comparison',
+  group: 'MIS',
+  title: 'Period Comparison',
+  description: 'The chosen dates against the same dates last month and last year: sales, returns, gross profit, bills, outlets, orders, collections, purchases, expenses and new customers.',
+  icon: 'LineChart',
+  requires: ['invoices.view'],
+  filters: ['dateRange'],
+  run: async (p, ctx) => {
+    const now = windowOf(p, ctx.tz);
+    // Shift the company dates, not the instants (a month back from 1 Dec is 1 Nov in the company's time zone).
+    const shift = (unit) => {
+      const key = (k) => dayjs(k).subtract(1, unit).format('YYYY-MM-DD');
+      return windowOf({ from: key(now.fromKey), to: key(now.toKey) }, ctx.tz);
+    };
+    const windows = [now, shift('month'), shift('year')];
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true } };
+    const sales = p.salesman ? { salesman: oid(p.salesman) } : ownScope(ctx);
+    const seeCost = ctx.can('products.cost.view');
+    const sum = async (Model, match, dateField, field, w) => {
+      const [x] = await Model.aggregate([{ $match: { ...live, ...match, [dateField]: { $gte: w.from, $lt: w.to } } }, { $group: { _id: null, v: { $sum: `$${field}` }, n: { $sum: 1 } } }]);
+      return { v: Number(x?.v || 0), n: x?.n || 0 };
+    };
+    const figures = async (w) => {
+      const [inv, items, returns, outlets, orders, collected, bought, paid, spent, fresh] = await Promise.all([
+        sum(Invoice, { ...sales, status: { $in: LIVE_INVOICE } }, 'invoiceDate', 'total', w),
+        Invoice.aggregate([
+          { $match: { ...live, ...sales, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: w.from, $lt: w.to } } },
+          { $unwind: '$items' },
+          { $group: { _id: null, sales: { $sum: '$items.taxableAmount' }, cost: { $sum: { $multiply: [{ $ifNull: ['$items.costPrice', 0] }, '$items.qty'] } } } },
+        ]).then(([x]) => ({ sales: Number(x?.sales || 0), cost: Number(x?.cost || 0) })),
+        sum(CreditNote, { ...sales, status: 'ISSUED' }, 'creditNoteDate', 'taxableTotal', w),
+        Invoice.distinct('customerId', { ...live, ...sales, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: w.from, $lt: w.to } }).then((x) => x.length),
+        sum(Order, { ...sales, status: LIVE_ORDER }, 'orderDate', 'total', w),
+        ctx.can('payments.view') ? sum(Payment, { status: 'RECEIVED', ...(scopeIdsOf(ctx) ? { collectedBy: { $in: scopeIdsOf(ctx) } } : {}) }, 'paymentDate', 'amount', w) : null,
+        ctx.can('purchases.view') ? sum(PurchaseBill, { status: { $ne: 'CANCELLED' } }, 'billDate', 'total', w) : null,
+        ctx.can('supplierpayments.view') ? sum(SupplierPayment, { status: 'POSTED' }, 'paymentDate', 'amount', w) : null,
+        ctx.can('fieldforce.expenses.view') ? sum(Expense, { status: { $in: ['APPROVED', 'PAID'] } }, 'expenseDate', 'amount', w) : null,
+        ctx.can('customers.view') ? Customer.countDocuments({ ...live, createdAt: { $gte: w.from, $lt: w.to } }) : null,
+      ]);
+      const gp = items.sales - items.cost;
+      return {
+        sales: inv.v,
+        beforeTax: items.sales,
+        returns: returns.v,
+        net: items.sales - returns.v,
+        gp,
+        margin: items.sales ? (gp / items.sales) * 100 : 0,
+        bills: inv.n,
+        avgBill: inv.n ? inv.v / inv.n : 0,
+        outlets,
+        orders: orders.v,
+        orderCount: orders.n,
+        collected: collected?.v ?? null,
+        bought: bought?.v ?? null,
+        paid: paid?.v ?? null,
+        spent: spent?.v ?? null,
+        fresh,
+      };
+    };
+    const [cur, prev, last] = await Promise.all(windows.map(figures));
+    const METRICS = [
+      ['sales', 'Sales (₹, with tax)'],
+      ['beforeTax', 'Sales before tax (₹)'],
+      ['returns', 'Returns (₹, before tax)'],
+      ['net', 'Net sales (₹, before tax)'],
+      ...(seeCost ? [['gp', 'Gross profit (₹)'], ['margin', 'Margin % (change in points)', true]] : []),
+      ['bills', 'Invoices'],
+      ['avgBill', 'Average bill (₹)'],
+      ['outlets', 'Outlets billed'],
+      ['orders', 'Orders booked (₹)'],
+      ['orderCount', 'Orders booked'],
+      ['collected', 'Collections (₹)'],
+      ['bought', 'Purchases (₹)'],
+      ['paid', 'Paid to suppliers (₹)'],
+      ['spent', 'Expenses (₹, approved)'],
+      ['fresh', 'New customers'],
+    ];
+    // Margin moves in points, and only when both periods had sales.
+    const change = (a, b, points, other) => (points ? (other?.beforeTax && cur.beforeTax ? r2(a - b) : null) : b ? r2(((a - b) / Math.abs(b)) * 100) : null);
+    const rows = METRICS.filter(([k]) => cur[k] != null).map(([k, label, points]) => ({
+      metric: label,
+      current: r2(cur[k]),
+      previous: r2(prev[k]),
+      vsPrevious: change(cur[k], prev[k], points, prev),
+      lastYear: r2(last[k]),
+      vsLastYear: change(cur[k], last[k], points, last),
+    }));
+    const span = (w) => `${dayjs(w.fromKey).format('DD MMM YYYY')} - ${dayjs(w.toKey).format('DD MMM YYYY')}`;
+    const columns = [
+      col('metric', 'Measure'),
+      noTotal(col('current', 'This period', 'number')),
+      noTotal(col('previous', 'Same dates last month', 'number')),
+      noTotal(col('vsPrevious', 'Change vs last month %', 'percent')),
+      noTotal(col('lastYear', 'Same dates last year', 'number')),
+      noTotal(col('vsLastYear', 'Change vs last year %', 'percent')),
+    ];
+    const tile = (label, k, than = prev) => {
+      const c = change(cur[k], than[k]);
+      return { label, qty: c, tone: c == null ? undefined : c >= 0 ? 'in' : 'out' };
+    };
+    return finish(columns, rows, {
+      summary: [
+        { ...tile('Sales vs last month %', 'sales'), strong: true },
+        tile('Sales vs last year %', 'sales', last),
+        tile('Outlets billed vs last month %', 'outlets'),
+        ...(cur.collected != null ? [tile('Collections vs last month %', 'collected')] : [tile('Orders vs last month %', 'orders')]),
+      ],
+      note: `This period ${span(windows[0])}; last month ${span(windows[1])}; last year ${span(windows[2])}. A change is left blank when the earlier figure is zero.`,
+    });
+  },
+};
+
 // ===========================================================================
 // Salesman cash book
 // ===========================================================================
@@ -2280,6 +2841,11 @@ export const REPORTS = [
   customerHealth,
   abcAnalysis,
   stockCover,
+  customerRfm,
+  customerProfitability,
+  orderFulfilment,
+  cashFlow,
+  periodComparison,
   targetAchievement,
   customerList,
   productList,

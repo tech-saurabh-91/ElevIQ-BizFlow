@@ -12,6 +12,7 @@ import StockRequest from '../models/StockRequest.js';
 import PurchaseBill from '../models/PurchaseBill.js';
 import Target from '../models/Target.js';
 import { startOfDay, dayKey } from './fieldForceService.js';
+import { findReport } from './reportRegistry.js';
 
 /**
  * Dashboard widgets. Each widget is a small, fast summary - a KPI tile, a
@@ -518,6 +519,68 @@ const WIDGETS = [
     },
   },
 ];
+
+/**
+ * Things that need someone today, each from the report that explains it:
+ * stock running out, customers who stopped buying, cash still with salesmen,
+ * orders waiting over a week, salesmen behind their target pace.
+ */
+const ALERTS = {
+  key: 'alerts',
+  title: 'Needs attention',
+  type: 'list',
+  icon: 'AlertTriangle',
+  roles: [A, M],
+  requires: ['invoices.view'],
+  wide: true,
+  load: async (ctx) => {
+    const run = (code, params) => findReport(code).run(params, ctx);
+    const top = (rows, key, n = 3) => rows.slice(0, n).map((r) => r[key]).join(', ') + (rows.length > n ? ` +${rows.length - n} more` : '');
+    const w = windows(ctx.tz);
+    const checks = [
+      ctx.can('inventory.view') &&
+        run('stock-cover', { days: 30, status: 'NEEDS' }).then(({ rows }) => {
+          const out = rows.filter((r) => r.stock <= 0).length;
+          return rows.length
+            ? { title: `${rows.length} product${rows.length > 1 ? 's' : ''} running out`, subtitle: `${out ? `${out} already out · ` : ''}${top(rows, 'name')}`, value: rows.length, format: 'number', tone: out ? 'destructive' : 'warning', to: '/app/reports/stock-cover?status=NEEDS' }
+            : null;
+        }),
+      ctx.can('customers.view') &&
+        run('customer-rfm', { status: 'AT_RISK' }).then(({ rows }) =>
+          rows.length
+            ? { title: `${rows.length} big buyer${rows.length > 1 ? 's' : ''} gone quiet`, subtitle: top(rows, 'customer'), value: rows.reduce((t, r) => t + r.value, 0), format: 'money', tone: 'warning', to: '/app/reports/customer-rfm?status=AT_RISK' }
+            : null
+        ),
+      ctx.can('payments.view') &&
+        run('salesman-cash', { from: dayKey(dayjs(w.today).subtract(7, 'day').toDate(), ctx.tz), to: dayKey(dayjs(w.today).subtract(1, 'day').toDate(), ctx.tz), status: 'ATTENTION' }).then(({ rows, totals }) =>
+          totals?.withSalesman > 0
+            ? { title: 'Cash still with salesmen', subtitle: `Last 7 days · ${[...new Set(rows.filter((r) => r.withSalesman > 0).map((r) => r.salesman))].join(', ')}`, value: totals.withSalesman, format: 'money', tone: 'destructive', to: '/app/reports/salesman-cash?status=ATTENTION' }
+            : null
+        ),
+      ctx.can('orders.view') &&
+        Order.countDocuments({ ...base(ctx), status: { $in: ['PENDING_APPROVAL', 'CONFIRMED', 'PARTIALLY_INVOICED'] }, orderDate: { $lt: dayjs(w.today).subtract(7, 'day').toDate() }, ...scopeOf(ctx, 'salesman') }).then((n) =>
+          n ? { title: `${n} order${n > 1 ? 's' : ''} waiting over 7 days`, subtitle: 'Booked but not billed in full', value: n, format: 'number', tone: 'warning', to: '/app/orders' } : null
+        ),
+      ctx.can('fieldforce.targets.view') &&
+        Target.find({ startDate: { $lte: new Date() }, endDate: { $gte: new Date() }, salesman: { $ne: null }, targetValue: { $gt: 0 }, ...scopeOf(ctx, 'salesman') })
+          .select('salesmanName startDate endDate targetValue achievedValue')
+          .lean()
+          .then((docs) => {
+            const now = Date.now();
+            const behind = docs.filter((t) => {
+              const elapsed = Math.min(1, (now - new Date(t.startDate)) / Math.max(1, new Date(t.endDate) - new Date(t.startDate)));
+              return elapsed >= 0.2 && t.achievedValue / t.targetValue < elapsed - 0.15;
+            });
+            return behind.length
+              ? { title: `${behind.length} salesm${behind.length > 1 ? 'en' : 'an'} behind target pace`, subtitle: behind.slice(0, 3).map((t) => `${t.salesmanName} ${r2((t.achievedValue / t.targetValue) * 100)}%`).join(', '), value: behind.length, format: 'number', tone: 'warning', to: '/app/reports/target-achievement' }
+              : null;
+          }),
+    ].filter(Boolean);
+    const rows = (await Promise.allSettled(checks)).map((x) => (x.status === 'fulfilled' ? x.value : null)).filter(Boolean);
+    return { rows, empty: 'All clear - nothing needs attention right now' };
+  },
+};
+WIDGETS.unshift(ALERTS);
 
 export const DASHBOARD_WIDGETS = WIDGETS;
 export const findWidget = (key) => WIDGETS.find((w) => w.key === key) || null;

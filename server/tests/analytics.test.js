@@ -177,3 +177,74 @@ describe('Dashboard tiles', () => {
     expect(tile('customers-at-risk')).toMatchObject({ value: 1, hint: expect.stringMatching(/1 lost/) });
   });
 });
+
+describe('Phase 2: RFM, profitability, fill rate, cash flow, comparison, alerts', () => {
+  beforeAll(async () => {
+    // An order for the shop that never bought: 10 Gamma, billed 4. A second order is cancelled.
+    const order = await post('/api/v1/orders', { customerId: state.c4, items: [{ product: state.c, qty: 10 }], submit: true });
+    expect(order.status).toBe(201);
+    const part = await post('/api/v1/invoices', { orderId: order.body.data.id, items: [{ orderItemId: order.body.data.items[0].id, qty: 4 }], issue: true });
+    expect(part.status).toBe(201);
+    const second = await post('/api/v1/orders', { customerId: state.c4, items: [{ product: state.c, qty: 1 }], submit: true });
+    expect((await post(`/api/v1/orders/${second.body.data.id}/cancel`, { reason: 'Shop closed' })).status).toBe(200);
+    // New Shop returns 2 Alpha (200 before tax, cost 100) and pays 500 in cash.
+    const list = await get('/api/v1/invoices', { customerId: state.c1, limit: 5 });
+    const inv = (await get(`/api/v1/invoices/${list.body.data[0].id}`)).body.data;
+    const alpha = inv.items.find((i) => String(i.product?.id || i.product) === state.a);
+    const cn = await post('/api/v1/credit-notes', { invoiceId: inv.id, reason: 'SALES_RETURN', items: [{ invoiceItemId: alpha.id, qty: 2 }], issue: true });
+    expect(cn.status).toBe(201);
+    const pay = await post('/api/v1/payments', { customerId: state.c1, amount: 500, mode: 'CASH', allocations: [{ invoice: inv.id, amount: 500 }], receive: true });
+    expect(pay.status).toBe(201);
+  });
+
+  test('RFM segments', async () => {
+    const res = await run('customer-rfm');
+    expect(res.status).toBe(200);
+    const seg = Object.fromEntries(res.body.data.rows.map((r) => [r.customer, r.segment]));
+    expect(seg).toMatchObject({ 'New Shop': 'Champions', 'Slipping Shop': 'Loyal', 'Lost Shop': 'At risk - big buyers gone quiet', 'Never Shop': 'Promising' });
+    expect(rowOf(res, 'customer', 'New Shop').rfm).toBe('5-3-5');
+  });
+
+  test('customer profitability after returns, with DSO', async () => {
+    const res = await run('customer-profitability', { from: today(), to: today() });
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'customer', 'New Shop')).toMatchObject({ sales: 1200, returns: 200, netSales: 1000, cost: 500, grossProfit: 500, marginPercent: 50, due: 500, dso: 0 });
+  });
+
+  test('fill rate, conversion and cancellations', async () => {
+    const res = await run('order-fulfilment', { from: today(), to: today(), groupBy: 'customer' });
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'name', 'Never Shop')).toMatchObject({ orders: 2, dropped: 1, converted: 1, conversion: 100, qty: 10, billedQty: 4, qtyFill: 40, open: 1 });
+    expect(res.body.data.note).toMatch(/Shop closed \(1\)/);
+  });
+
+  test('cash flow in and out', async () => {
+    const res = await run('cash-flow', { from: today(), to: today(), groupBy: 'day' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.rows).toHaveLength(1);
+    expect(res.body.data.rows[0]).toMatchObject({ cashIn: 500, moneyIn: 500, moneyOut: 0, net: 500, running: 500 });
+  });
+
+  test('period comparison against last month and last year', async () => {
+    const res = await run('period-comparison', { from: today(), to: today() });
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'metric', 'Sales (₹, with tax)')).toMatchObject({ current: 1220, previous: 0, vsPrevious: null, lastYear: 0 });
+    expect(rowOf(res, 'metric', 'Returns (₹, before tax)').current).toBe(200);
+    expect(rowOf(res, 'metric', 'Outlets billed').current).toBe(2);
+    expect(rowOf(res, 'metric', 'Collections (₹)').current).toBe(500);
+    // Company dates in the note; no earlier figures -> no % (not 0).
+    const day = dayjs(today());
+    expect(res.body.data.note).toContain(`This period ${day.format('DD MMM YYYY')} - ${day.format('DD MMM YYYY')}`);
+    expect(res.body.data.note).toContain(`last month ${day.subtract(1, 'month').format('DD MMM YYYY')}`);
+    expect(res.body.data.summary[0].qty).toBeNull();
+  });
+
+  test('the alerts panel names what needs attention', async () => {
+    const res = await get('/api/v1/dashboard/widgets');
+    const alerts = res.body.data.find((w) => w.key === 'alerts');
+    expect(alerts.error).toBeUndefined();
+    const titles = alerts.data.rows.map((r) => r.title).join(' | ');
+    expect(titles).toMatch(/running out/);
+    expect(titles).toMatch(/1 big buyer gone quiet/);
+  });
+});
