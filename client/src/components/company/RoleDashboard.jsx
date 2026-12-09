@@ -199,6 +199,26 @@ function fmt(value, format, money) {
   return value ?? '—';
 }
 
+/** A small trend line along the foot of a tile (one point per day). */
+function Spark({ points, id }) {
+  const data = points.map((value, i) => ({ i, value }));
+  return (
+    <div className="relative -mx-1 mt-2 h-9" aria-hidden="true">
+      <ResponsiveContainer width="100%" height="100%">
+        <AreaChart data={data} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={`spark-${id}`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#fff" stopOpacity={0.45} />
+              <stop offset="100%" stopColor="#fff" stopOpacity={0} />
+            </linearGradient>
+          </defs>
+          <Area type="monotone" dataKey="value" stroke="#fff" strokeWidth={1.75} fill={`url(#spark-${id})`} isAnimationActive={false} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 export function KpiTile({ w, money }) {
   const Icon = ICONS[w.icon] || TrendingUp;
   const d = w.data || {};
@@ -218,13 +238,14 @@ export function KpiTile({ w, money }) {
           <p className="relative mt-2 truncate text-2xl font-bold tabular-nums sm:text-[1.7rem]">{fmt(d.value, d.format, money)}</p>
           <div className="relative mt-1 flex flex-wrap items-center gap-1.5 text-xs text-white/85">
             {d.trend != null && (
-              <span className="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 py-0.5 font-semibold">
+              <span className="inline-flex items-center gap-0.5 rounded-full bg-white/20 px-1.5 py-0.5 font-semibold" title={d.trendLabel || 'vs last period'}>
                 {d.trend >= 0 ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
-                {Math.abs(d.trend)}%
+                {Math.abs(d.trend)}%{d.trendLabel && <span className="font-normal text-white/80"> {d.trendLabel}</span>}
               </span>
             )}
             <span className="line-clamp-1">{d.hint}</span>
           </div>
+          {Array.isArray(d.spark) && d.spark.some((v) => v) && <Spark points={d.spark} id={w.key} />}
         </>
       )}
     </div>

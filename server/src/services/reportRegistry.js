@@ -21,6 +21,8 @@ import Visit from '../models/Visit.js';
 import VanDayClose from '../models/VanDayClose.js';
 import VanAssignment from '../models/VanAssignment.js';
 import Warehouse from '../models/Warehouse.js';
+import Attendance from '../models/Attendance.js';
+import Route from '../models/Route.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 import { lateMovementIds } from './yearCloseService.js';
 import { CUSTOMER_LEGS, SUPPLIER_LEGS } from './ledgerService.js';
@@ -1580,6 +1582,489 @@ const lowStockList = {
 };
 
 // ===========================================================================
+// Analysis: salesman scorecard, customer health, ABC, stock cover
+// ===========================================================================
+
+const pct = (a, b) => (b ? r2((a / b) * 100) : 0);
+const noTotal = (c) => ({ ...c, noTotal: true });
+const LIVE_ORDER = { $nin: ['DRAFT', 'CANCELLED', 'REJECTED'] };
+
+/**
+ * The field-sales KPIs FMCG teams run on, per salesman: days in the field,
+ * planned and actual calls (shop visits), productive calls and strike rate,
+ * outlets billed, new outlets, bills, lines per bill, drop size (average
+ * bill), what was booked, invoiced and collected.
+ * A bill is an order, or an invoice made without an order (van sale) - an
+ * invoice raised from an order is not counted again.
+ */
+const salesmanScorecard = {
+  code: 'salesman-scorecard',
+  group: 'MIS',
+  title: 'Salesman Scorecard',
+  description:
+    'Field sales KPIs per salesman: days in the field, calls, productive calls and strike rate, beat coverage, outlets billed, new outlets, lines per bill, average bill, sales and collections.',
+  icon: 'Award',
+  requires: ['orders.view'],
+  filters: ['dateRange', 'salesman'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true } };
+    const scopeIds = scopeIdsOf(ctx);
+    const rep = (field) => (p.salesman ? { [field]: oid(p.salesman) } : scopeIds ? { [field]: { $in: scopeIds } } : {});
+    const billAgg = (Model, dateField, match) =>
+      Model.aggregate([
+        { $match: { ...live, ...rep('salesman'), [dateField]: { $gte: from, $lt: to }, ...match } },
+        { $group: { _id: '$salesman', bills: { $sum: 1 }, value: { $sum: '$total' }, lines: { $sum: { $size: { $ifNull: ['$items', []] } } }, outlets: { $addToSet: '$customerId' } } },
+      ]);
+    const [reps, attendance, visits, orders, vanBills, invoiced, collected, newOutlets] = await Promise.all([
+      User.find({ role: 'SALESMAN', ...(p.salesman ? { _id: oid(p.salesman) } : scopeIds ? { _id: { $in: scopeIds } } : {}) }).select('name isActive').lean(),
+      Attendance.aggregate([
+        { $match: { ...live, ...rep('user'), day: { $gte: from, $lt: to }, isCheckedIn: true } },
+        { $group: { _id: '$user', days: { $sum: 1 } } },
+      ]),
+      Visit.aggregate([
+        { $match: { ...live, ...rep('salesman'), visitDay: { $gte: from, $lt: to } } },
+        {
+          $group: {
+            _id: '$salesman',
+            planned: { $sum: { $cond: [{ $ne: [{ $ifNull: ['$plannedAt', null] }, null] }, 1, 0] } },
+            missed: { $sum: { $cond: [{ $eq: ['$status', 'PLANNED'] }, 1, 0] } },
+            calls: { $sum: { $cond: [{ $in: ['$status', ['IN_PROGRESS', 'COMPLETED']] }, 1, 0] } },
+            productive: { $sum: { $cond: [{ $in: ['$outcome', PRODUCTIVE] }, 1, 0] } },
+            minutes: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, '$durationMinutes', 0] } },
+            done: { $sum: { $cond: [{ $eq: ['$status', 'COMPLETED'] }, 1, 0] } },
+          },
+        },
+      ]),
+      billAgg(Order, 'orderDate', { status: LIVE_ORDER }),
+      // Invoices made without an order: the van sale is the bill itself.
+      billAgg(Invoice, 'invoiceDate', { status: { $in: LIVE_INVOICE }, order: null, 'orders.0': { $exists: false } }),
+      Invoice.aggregate([
+        { $match: { ...live, ...rep('salesman'), invoiceDate: { $gte: from, $lt: to }, status: { $in: LIVE_INVOICE } } },
+        { $group: { _id: '$salesman', value: { $sum: '$total' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { ...live, ...rep('collectedBy'), paymentDate: { $gte: from, $lt: to }, status: 'RECEIVED' } },
+        { $group: { _id: '$collectedBy', value: { $sum: '$amount' } } },
+      ]),
+      Customer.aggregate([
+        { $match: { ...live, ...rep('createdBy'), createdAt: { $gte: from, $lt: to } } },
+        { $group: { _id: '$createdBy', n: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const by = (list) => new Map(list.map((x) => [String(x._id), x]));
+    const [att, vis, ord, van, inv, col_, fresh] = [attendance, visits, orders, vanBills, invoiced, collected, newOutlets].map(by);
+    // Salesmen only: office staff who bill or collect are not scored here.
+    const ids = reps.map((u) => String(u._id));
+    const repNames = new Map(reps.map((u) => [String(u._id), u.name]));
+
+    const raw = ids.map((id) => {
+      const v = vis.get(id) || {};
+      const o = ord.get(id) || {};
+      const b = van.get(id) || {};
+      const bills = (o.bills || 0) + (b.bills || 0);
+      const booked = Number(o.value || 0) + Number(b.value || 0);
+      const lines = (o.lines || 0) + (b.lines || 0);
+      const outlets = new Set([...(o.outlets || []), ...(b.outlets || [])].map(String)).size;
+      return {
+        name: repNames.get(id),
+        days: att.get(id)?.days || 0,
+        planned: v.planned || 0,
+        missed: v.missed || 0,
+        calls: v.calls || 0,
+        productive: v.productive || 0,
+        outlets,
+        newOutlets: fresh.get(id)?.n || 0,
+        bills,
+        lines,
+        booked: r2(booked),
+        invoiced: r2(inv.get(id)?.value),
+        collected: r2(col_.get(id)?.value),
+        minutes: v.minutes || 0,
+        done: v.done || 0,
+      };
+    });
+    const shape = (r) => ({
+      name: r.name,
+      days: r.days,
+      planned: r.planned,
+      calls: r.calls,
+      productive: r.productive,
+      strikeRate: pct(r.productive, r.calls),
+      coverage: r.planned ? pct(r.planned - r.missed, r.planned) : null,
+      callsPerDay: r.days ? r2(r.calls / r.days) : 0,
+      outlets: r.outlets,
+      newOutlets: r.newOutlets,
+      bills: r.bills,
+      linesPerBill: r.bills ? r2(r.lines / r.bills) : 0,
+      avgBill: r.bills ? r2(r.booked / r.bills) : 0,
+      booked: r.booked,
+      invoiced: r.invoiced,
+      collected: r.collected,
+      minutesPerCall: r.done ? Math.round(r.minutes / r.done) : 0,
+    });
+    const rows = raw
+      .filter((r) => r.days || r.calls || r.bills || r.invoiced || r.collected || r.newOutlets)
+      .map(shape)
+      .sort((a, b) => b.booked - a.booked || b.calls - a.calls);
+
+    const columns = [
+      col('name', 'Salesman'),
+      col('days', 'Days in field', 'number'),
+      col('planned', 'Planned calls', 'number'),
+      col('calls', 'Calls made', 'number'),
+      col('productive', 'Productive calls', 'number'),
+      noTotal(col('strikeRate', 'Strike rate', 'percent')),
+      noTotal(col('coverage', 'Beat coverage', 'percent')),
+      noTotal(col('callsPerDay', 'Calls / day', 'number')),
+      col('outlets', 'Outlets billed', 'number'),
+      col('newOutlets', 'New outlets', 'number'),
+      col('bills', 'Bills', 'number'),
+      noTotal(col('linesPerBill', 'Lines / bill', 'number')),
+      noTotal(col('avgBill', 'Avg bill value', 'money')),
+      col('booked', 'Booked value', 'money'),
+      col('invoiced', 'Invoiced', 'money'),
+      col('collected', 'Collected', 'money'),
+      noTotal(col('minutesPerCall', 'Minutes / call', 'number')),
+    ];
+    const out = finish(columns, rows);
+    // The team's own rates, not a sum of rates.
+    const all = raw.reduce(
+      (t, r) => ({ calls: t.calls + r.calls, productive: t.productive + r.productive, planned: t.planned + r.planned, missed: t.missed + r.missed, bills: t.bills + r.bills, lines: t.lines + r.lines, booked: t.booked + r.booked, days: t.days + r.days }),
+      { calls: 0, productive: 0, planned: 0, missed: 0, bills: 0, lines: 0, booked: 0, days: 0 }
+    );
+    Object.assign(out.totals, {
+      strikeRate: pct(all.productive, all.calls),
+      coverage: all.planned ? pct(all.planned - all.missed, all.planned) : null,
+      callsPerDay: all.days ? r2(all.calls / all.days) : 0,
+      linesPerBill: all.bills ? r2(all.lines / all.bills) : 0,
+      avgBill: all.bills ? r2(all.booked / all.bills) : 0,
+    });
+    out.summary = [
+      { label: 'Calls made', qty: all.calls, strong: true },
+      { label: `Strike rate % (${all.productive} productive)`, qty: pct(all.productive, all.calls), tone: 'in' },
+      { label: 'Average bill value', value: out.totals.avgBill, cost: false },
+      { label: 'Lines per bill', qty: out.totals.linesPerBill },
+    ];
+    out.note =
+      'A call is a shop check-in; productive = an order or invoice was booked in it. Strike rate = productive ÷ calls. Beat coverage = planned shops visited ÷ planned. A bill is an order, or an invoice made without an order (van sale). Average bill = booked value ÷ bills.';
+    return out;
+  },
+};
+
+const HEALTH = {
+  NEW: { label: 'New', rank: 4 },
+  ACTIVE: { label: 'Active', rank: 5 },
+  AT_RISK: { label: 'At risk', rank: 2 },
+  DORMANT: { label: 'Dormant', rank: 1 },
+  LOST: { label: 'Lost', rank: 3 },
+  NEVER: { label: 'Never bought', rank: 6 },
+};
+
+/**
+ * Every customer's buying health: when they first and last bought, how many
+ * days ago, the last 90 days against the 90 before, and what they owe.
+ *   New (first bill in the last 30 days) · Active (bought in 30 days) ·
+ *   At risk (31-60 days) · Dormant (61-90) · Lost (over 90) · Never bought.
+ */
+const customerHealth = {
+  code: 'customer-health',
+  group: 'MIS',
+  title: 'Customer Health',
+  description: 'New, active, at-risk, dormant and lost customers: last purchase, days since, last 90 days against the 90 before, and what they owe - the list to win shops back.',
+  icon: 'Users',
+  requires: ['invoices.view', 'customers.view'],
+  filters: ['salesman', 'status'],
+  statuses: [
+    ['', 'All customers'],
+    ['NEEDS', 'Needs attention (at risk, dormant, lost)'],
+    ...Object.entries(HEALTH).map(([k, v]) => [k, v.label]),
+  ],
+  run: async (p, ctx) => {
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true } };
+    const scopeIds = scopeIdsOf(ctx);
+    const owner = p.salesman ? { assignedTo: oid(p.salesman) } : scopeIds ? { assignedTo: { $in: scopeIds } } : {};
+    const now = new Date();
+    const day = (n) => dayjs(now).subtract(n, 'day').toDate();
+    const [customers, sales] = await Promise.all([
+      Customer.find({ ...owner, isActive: { $ne: false } }).select('name code assignedTo route address.city phone').lean(),
+      Invoice.aggregate([
+        { $match: { ...live, status: { $in: LIVE_INVOICE } } },
+        {
+          $group: {
+            _id: '$customerId',
+            first: { $min: '$invoiceDate' },
+            last: { $max: '$invoiceDate' },
+            last90: { $sum: { $cond: [{ $gte: ['$invoiceDate', day(90)] }, '$total', 0] } },
+            prev90: { $sum: { $cond: [{ $and: [{ $gte: ['$invoiceDate', day(180)] }, { $lt: ['$invoiceDate', day(90)] }] }, '$total', 0] } },
+            bills90: { $sum: { $cond: [{ $gte: ['$invoiceDate', day(90)] }, 1, 0] } },
+            due: { $sum: '$balanceDue' },
+          },
+        },
+      ]),
+    ]);
+    const byCustomer = new Map(sales.map((s) => [String(s._id), s]));
+    const [people, routes] = await Promise.all([names(User, customers.map((c) => c.assignedTo)), names(Route, customers.map((c) => c.route))]);
+    const statusOf = (s) => {
+      if (!s) return 'NEVER';
+      const since = Math.floor((now - new Date(s.last)) / 86400000);
+      if (new Date(s.first) >= day(30)) return 'NEW';
+      if (since <= 30) return 'ACTIVE';
+      if (since <= 60) return 'AT_RISK';
+      if (since <= 90) return 'DORMANT';
+      return 'LOST';
+    };
+    const all = customers.map((c) => {
+      const s = byCustomer.get(String(c._id));
+      const status = statusOf(s);
+      return {
+        status,
+        customer: c.name,
+        salesman: people.get(String(c.assignedTo)) || '',
+        route: routes.get(String(c.route)) || '',
+        city: c.address?.city || '',
+        health: HEALTH[status].label,
+        firstBought: s?.first || null,
+        lastBought: s?.last || null,
+        daysSince: s ? Math.floor((now - new Date(s.last)) / 86400000) : null,
+        bills90: s?.bills90 || 0,
+        last90: r2(s?.last90),
+        prev90: r2(s?.prev90),
+        change: s?.prev90 > 0 ? r2(((s.last90 - s.prev90) / s.prev90) * 100) : null,
+        due: r2(s?.due),
+      };
+    });
+    const counts = Object.fromEntries(Object.keys(HEALTH).map((k) => [k, all.filter((r) => r.status === k)]));
+    const rows = all
+      .filter((r) => !p.status || (p.status === 'NEEDS' ? ['AT_RISK', 'DORMANT', 'LOST'].includes(r.status) : r.status === p.status))
+      .sort((a, b) => HEALTH[a.status].rank - HEALTH[b.status].rank || b.prev90 + b.last90 - (a.prev90 + a.last90))
+      .map(({ status, ...r }) => r);
+    const columns = [
+      col('customer', 'Customer'),
+      col('salesman', 'Salesman'),
+      col('route', 'Route'),
+      col('city', 'City'),
+      col('health', 'Health'),
+      col('firstBought', 'First bought', 'date'),
+      col('lastBought', 'Last bought', 'date'),
+      noTotal(col('daysSince', 'Days since', 'number')),
+      col('bills90', 'Bills (90 days)', 'number'),
+      { ...col('last90', 'Last 90 days', 'money'), tone: 'in' },
+      col('prev90', 'Previous 90 days', 'money'),
+      noTotal(col('change', 'Change', 'percent')),
+      col('due', 'Outstanding', 'money'),
+    ];
+    const lostValue = r2([...counts.DORMANT, ...counts.LOST].reduce((t, r) => t + r.prev90, 0));
+    return finish(columns, rows, {
+      summary: [
+        { label: 'Active + new', qty: counts.ACTIVE.length + counts.NEW.length, tone: 'in', strong: true },
+        { label: 'At risk (31-60 days)', qty: counts.AT_RISK.length },
+        { label: 'Dormant + lost', qty: counts.DORMANT.length + counts.LOST.length, tone: 'out', value: lostValue, cost: false },
+        { label: 'Never bought', qty: counts.NEVER.length },
+      ],
+      note: 'Health by the last invoice: New = first bill in the last 30 days; Active = bought in the last 30 days; At risk = 31-60 days; Dormant = 61-90 days; Lost = over 90 days. The dormant + lost tile shows what they bought in the 90 days before.',
+    });
+  },
+};
+
+/**
+ * ABC (Pareto) analysis: products ranked by sales value; the few that make
+ * 80% of sales are A, the next 15% B, the long tail C.
+ */
+const abcAnalysis = {
+  code: 'abc-analysis',
+  group: 'MIS',
+  title: 'ABC Analysis',
+  description: 'Products ranked by sales value: A = the few that make 80% of sales, B = the next 15%, C = the long tail. With quantity, margin and stock on hand.',
+  icon: 'TrendingUp',
+  requires: ['invoices.view'],
+  filters: ['dateRange', 'includeZero'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const companyId = oid(ctx.companyId);
+    const sold = await Invoice.aggregate([
+      { $match: { companyId, isDeleted: { $ne: true }, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: from, $lt: to }, ...ownScope(ctx) } },
+      { $unwind: '$items' },
+      {
+        $group: {
+          _id: '$items.product',
+          qty: { $sum: '$items.qty' },
+          value: { $sum: '$items.taxableAmount' },
+          cost: { $sum: { $multiply: [{ $ifNull: ['$items.costPrice', 0] }, '$items.qty'] } },
+          customers: { $addToSet: '$customerId' },
+        },
+      },
+    ]);
+    const products = await Product.find(p.includeZero === 'true' ? { isActive: { $ne: false } } : { _id: { $in: sold.map((s) => s._id) } })
+      .select('sku name category unit stock')
+      .lean();
+    const meta = new Map(products.map((x) => [String(x._id), x]));
+    const bySold = new Map(sold.map((s) => [String(s._id), s]));
+    const total = sold.reduce((t, s) => t + Number(s.value || 0), 0);
+    const ids = [...new Set([...sold.map((s) => String(s._id)), ...products.map((x) => String(x._id))])];
+    let running = 0;
+    const rows = ids
+      .map((id) => ({ id, s: bySold.get(id) || { qty: 0, value: 0, cost: 0, customers: [] }, m: meta.get(id) || {} }))
+      .sort((a, b) => b.s.value - a.s.value)
+      .map(({ s, m }, i) => {
+        const before = running;
+        running += Number(s.value || 0);
+        const share = pct(s.value, total);
+        const cum = pct(running, total);
+        // The class is set by where the product starts: the one that crosses 80% is still A.
+        const cls = !s.value ? 'No sales' : pct(before, total) < 80 ? 'A' : pct(before, total) < 95 ? 'B' : 'C';
+        const gp = r2(s.value - s.cost);
+        return {
+          rank: i + 1,
+          sku: m.sku || '',
+          name: m.name || 'Deleted product',
+          category: m.category || '',
+          cls,
+          qty: r2(s.qty),
+          sales: r2(s.value),
+          share,
+          cumulative: cum,
+          customers: s.customers.length,
+          grossProfit: gp,
+          marginPercent: pct(gp, s.value),
+          stock: r2(m.stock),
+        };
+      });
+    const columns = [
+      noTotal(col('rank', '#', 'number')),
+      col('sku', 'Code'),
+      col('name', 'Product'),
+      col('category', 'Category'),
+      col('cls', 'Class'),
+      col('qty', 'Qty sold', 'number'),
+      { ...col('sales', 'Sales (before tax)', 'money'), tone: 'in' },
+      noTotal(col('share', 'Share', 'percent')),
+      noTotal(col('cumulative', 'Cumulative', 'percent')),
+      noTotal(col('customers', 'Customers', 'number')),
+      col('grossProfit', 'Gross profit', 'money'),
+      noTotal(col('marginPercent', 'Margin %', 'percent')),
+      col('stock', 'Stock on hand', 'number'),
+    ];
+    const out = finish(columns, rows);
+    out.totals.marginPercent = pct(out.totals.grossProfit, out.totals.sales);
+    const tile = (k) => {
+      const list = rows.filter((r) => r.cls === k);
+      return { n: list.length, share: r2(list.reduce((t, r) => t + r.share, 0)) };
+    };
+    const [a, b, c] = ['A', 'B', 'C'].map(tile);
+    out.summary = [
+      { label: `A: ${a.share}% of sales`, qty: a.n, tone: 'in', strong: true },
+      { label: `B: ${b.share}% of sales`, qty: b.n },
+      { label: `C: ${c.share}% of sales`, qty: c.n, tone: 'out' },
+      { label: 'Products sold', qty: sold.length },
+    ];
+    out.note = 'Sales before tax, from issued invoices in the period (returns not taken off). Keep A products always in stock; question the C tail.';
+    return out;
+  },
+};
+
+const COVER = {
+  OUT: 'Out of stock',
+  CRITICAL: 'Critical (under 7 days)',
+  LOW: 'Low (7-15 days)',
+  OK: 'OK',
+  EXCESS: 'Excess (over 90 days)',
+  NO_SALES: 'Not selling',
+};
+
+/**
+ * How many days the stock lasts at the current rate of sale, and how much to
+ * order to cover the same number of days again.
+ */
+const stockCover = {
+  code: 'stock-cover',
+  group: 'MIS',
+  title: 'Stock Cover & Reorder',
+  description: 'Days of stock left at the current rate of sale, and a suggested reorder for each product - what runs out first, what is piling up.',
+  icon: 'Timer',
+  requires: ['inventory.view'],
+  filters: ['salesDays', 'warehouse', 'status'],
+  statuses: [['', 'All products'], ['NEEDS', 'To reorder (out, critical, low)'], ...Object.entries(COVER)],
+  run: async (p, ctx) => {
+    const days = Math.min(365, Math.max(7, Number(p.days || 30)));
+    const since = dayjs().subtract(days, 'day').toDate();
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true } };
+    const where = p.warehouse ? { warehouse: oid(p.warehouse) } : {};
+    const lines = (field) => [{ $unwind: '$items' }, { $group: { _id: '$items.product', qty: { $sum: `$items.${field}` } } }];
+    // Sold = invoice lines less returns (credit notes on those invoices), as the sales reports count them.
+    const [products, sold, returned, balances] = await Promise.all([
+      Product.find({ isActive: { $ne: false } }).select('sku name category unit stock avgCost purchasePrice').lean(),
+      Invoice.aggregate([{ $match: { ...live, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: since }, ...where } }, ...lines('qty')]),
+      p.warehouse
+        ? Invoice.find({ ...live, ...where }).distinct('_id').then((ids) =>
+            CreditNote.aggregate([{ $match: { ...live, status: 'ISSUED', creditNoteDate: { $gte: since }, invoice: { $in: ids } } }, ...lines('qty')])
+          )
+        : CreditNote.aggregate([{ $match: { ...live, status: 'ISSUED', creditNoteDate: { $gte: since } } }, ...lines('qty')]),
+      p.warehouse ? StockBalance.find({ warehouse: oid(p.warehouse) }).select('product qty').lean() : Promise.resolve(null),
+    ]);
+    const soldBy = new Map(sold.map((m) => [String(m._id), Number(m.qty || 0)]));
+    returned.forEach((m) => soldBy.set(String(m._id), (soldBy.get(String(m._id)) || 0) - Number(m.qty || 0)));
+    const stockBy = balances ? new Map(balances.map((b) => [String(b.product), Number(b.qty || 0)])) : null;
+    const all = products.map((x) => {
+      const id = String(x._id);
+      const stock = r2(stockBy ? stockBy.get(id) || 0 : x.stock);
+      const sold = r2(Math.max(0, soldBy.get(id) || 0));
+      const perDay = sold / days;
+      const cover = perDay > 0 ? Math.floor(Math.max(0, stock) / perDay) : null;
+      const status = perDay <= 0 ? (stock > 0 ? 'NO_SALES' : null) : stock <= 0 ? 'OUT' : cover < 7 ? 'CRITICAL' : cover < 15 ? 'LOW' : cover > 90 ? 'EXCESS' : 'OK';
+      const cost = Number(x.avgCost || 0) || Number(x.purchasePrice || 0);
+      return {
+        status,
+        sku: x.sku,
+        name: x.name,
+        category: x.category || '',
+        unit: x.unit || '',
+        stock,
+        sold,
+        perDay: r2(perDay),
+        cover,
+        reorder: perDay > 0 ? Math.max(0, Math.ceil(perDay * days - Math.max(0, stock))) : 0,
+        value: r2(Math.max(0, stock) * cost),
+        coverStatus: status ? COVER[status] : '',
+      };
+    });
+    const ORDER = { OUT: 0, CRITICAL: 1, LOW: 2, OK: 3, EXCESS: 4, NO_SALES: 5 };
+    const rows = all
+      .filter((r) => r.status)
+      .filter((r) => !p.status || (p.status === 'NEEDS' ? ['OUT', 'CRITICAL', 'LOW'].includes(r.status) : r.status === p.status))
+      .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.cover ?? 0) - (b.cover ?? 0) || b.sold - a.sold)
+      .map(({ status, ...r }) => r);
+    const n = (k) => all.filter((r) => r.status === k).length;
+    const columns = [
+      col('sku', 'Code'),
+      col('name', 'Product'),
+      col('category', 'Category'),
+      col('unit', 'Unit'),
+      col('stock', 'On hand', 'number'),
+      col('sold', `Sold in ${days} days`, 'number'),
+      noTotal(col('perDay', 'Avg / day', 'number')),
+      noTotal(col('cover', 'Days of cover', 'number')),
+      { ...col('reorder', `Reorder for ${days} days`, 'number'), tone: 'out' },
+      col('value', 'Stock value', 'money'),
+      col('coverStatus', 'Status'),
+    ];
+    return finish(columns, rows, {
+      summary: [
+        { label: 'Out of stock (selling)', qty: n('OUT'), tone: 'out', strong: true },
+        { label: 'Critical + low', qty: n('CRITICAL') + n('LOW'), tone: 'out' },
+        { label: 'Excess (over 90 days)', qty: n('EXCESS') },
+        { label: 'Not selling', qty: n('NO_SALES') },
+      ],
+      note: `Rate of sale = sold in the last ${days} days (net of returns) ÷ ${days}. Days of cover = on hand ÷ rate of sale. Reorder = what ${days} days of sales need, less what is on hand.${p.warehouse ? ' Stock and sales of the chosen warehouse only.' : ''}`,
+    });
+  },
+};
+
+// ===========================================================================
 // Salesman cash book
 // ===========================================================================
 
@@ -1756,10 +2241,10 @@ const salesmanCash = {
     ];
     const t = totalsOf(out, columns);
     const summary = [
-      { label: 'Cash collected', value: t.cash, tone: 'in' },
-      { label: 'Expenses paid from cash', value: r2(t.approved + t.pending) },
-      { label: 'Handed over', value: t.handedOver, strong: true },
-      { label: 'Still with salesmen', value: t.withSalesman, tone: 'out' },
+      { label: 'Cash collected', value: t.cash, tone: 'in', cost: false },
+      { label: 'Expenses paid from cash', value: r2(t.approved + t.pending), cost: false },
+      { label: 'Handed over', value: t.handedOver, strong: true, cost: false },
+      { label: 'Still with salesmen', value: t.withSalesman, tone: 'out', cost: false },
     ];
     return finish(columns, out, {
       summary,
@@ -1791,6 +2276,10 @@ export const REPORTS = [
   gstSummary,
   salesmanPerformance,
   salesmanCash,
+  salesmanScorecard,
+  customerHealth,
+  abcAnalysis,
+  stockCover,
   targetAchievement,
   customerList,
   productList,

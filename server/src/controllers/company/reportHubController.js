@@ -69,7 +69,8 @@ const visibleData = (result, ctx) => {
   return {
     rows: result.rows.map(strip),
     totals: strip(result.totals),
-    summary: result.summary ? result.summary.map(({ value, ...rest }) => rest) : null,
+    // A tile marked cost: false shows money that is not a cost (sales, cash).
+    summary: result.summary ? result.summary.map((t) => (t.cost === false ? t : (({ value, ...rest }) => rest)(t))) : null,
   };
 };
 

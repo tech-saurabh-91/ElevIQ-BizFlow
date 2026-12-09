@@ -201,6 +201,11 @@ export default function ReportViewer() {
                 <Input type="number" min="1" value={query.days || '60'} onChange={(e) => set({ days: e.target.value })} />
               </Field>
             )}
+            {filters.includes('salesDays') && (
+              <Field label="Rate of sale over (days)">
+                <Input type="number" min="7" max="365" value={query.days || '30'} onChange={(e) => set({ days: e.target.value })} />
+              </Field>
+            )}
             {filters.includes('includeZero') && (
               <label className="flex items-end gap-2 pb-2 text-sm">
                 <input type="checkbox" className="h-4 w-4 accent-primary" checked={query.includeZero === 'true'} onChange={(e) => set({ includeZero: e.target.checked ? 'true' : '' })} />

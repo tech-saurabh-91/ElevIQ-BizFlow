@@ -77,6 +77,21 @@ const sumOf = async (Model, match, field, dateField, from, to) => {
 
 const base = (ctx) => ({ companyId: oid(ctx.companyId), isDeleted: { $ne: true } });
 
+/** Daily totals for a tile's trend line: one number per company day, `days` days ending today. */
+const dailyOf = async (ctx, Model, match, field, dateField, days) => {
+  const w = windows(ctx.tz);
+  const from = dayjs(w.today).subtract(days - 1, 'day').toDate();
+  const rows = await Model.aggregate([
+    { $match: { ...match, [dateField]: { $gte: from, $lt: w.tomorrow } } },
+    { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: `$${dateField}`, timezone: ctx.tz } }, v: { $sum: `$${field}` } } },
+  ]);
+  const by = new Map(rows.map((x) => [x._id, x.v]));
+  const todayKey = dayKey(new Date(), ctx.tz);
+  return Array.from({ length: days }, (_, i) => r2(by.get(dayjs(todayKey).subtract(days - 1 - i, 'day').format('YYYY-MM-DD'))));
+};
+/** Days of this month so far (at least 2, so a line can be drawn). */
+const monthDays = (ctx) => Math.max(2, Number(dayKey(new Date(), ctx.tz).slice(8, 10)));
+
 // ===========================================================================
 
 const WIDGETS = [
@@ -90,11 +105,23 @@ const WIDGETS = [
     load: async (ctx) => {
       const w = windows(ctx.tz);
       const match = { ...base(ctx), status: { $in: LIVE_INVOICE }, ...scopeOf(ctx, 'salesman') };
-      const [inv, ord] = await Promise.all([
+      const lastWeek = dayjs(w.today).subtract(7, 'day').toDate();
+      const [inv, ord, before, spark] = await Promise.all([
         sumOf(Invoice, match, 'total', 'invoiceDate', w.today, w.tomorrow),
         sumOf(Order, { ...base(ctx), status: { $nin: ['DRAFT', 'CANCELLED', 'REJECTED'] }, ...scopeOf(ctx, 'salesman') }, 'total', 'orderDate', w.today, w.tomorrow),
+        sumOf(Invoice, match, 'total', 'invoiceDate', lastWeek, dayjs(lastWeek).add(1, 'day').toDate()),
+        dailyOf(ctx, Invoice, match, 'total', 'invoiceDate', 14),
       ]);
-      return { value: inv.total, format: 'money', hint: `${inv.count} invoices · ${ord.count} orders booked (${ord.total.toLocaleString('en-IN')})`, tone: 'brand' };
+      return {
+        value: inv.total,
+        format: 'money',
+        hint: `${inv.count} invoices · ${ord.count} orders booked (${ord.total.toLocaleString('en-IN')})`,
+        trend: trendOf(inv.total, before.total),
+        trendLabel: 'vs same day last week',
+        spark,
+        tone: 'brand',
+        to: '/app/reports/sales-register',
+      };
     },
   },
   {
@@ -107,11 +134,21 @@ const WIDGETS = [
     load: async (ctx) => {
       const w = windows(ctx.tz);
       const match = { ...base(ctx), status: { $in: LIVE_INVOICE }, ...scopeOf(ctx, 'salesman') };
-      const [now, before] = await Promise.all([
+      const [now, before, spark] = await Promise.all([
         sumOf(Invoice, match, 'total', 'invoiceDate', w.monthStart, w.tomorrow),
         sumOf(Invoice, match, 'total', 'invoiceDate', w.lastMonthStart, w.lastMonthSameDay),
+        dailyOf(ctx, Invoice, match, 'total', 'invoiceDate', monthDays(ctx)),
       ]);
-      return { value: now.total, format: 'money', hint: `${now.count} invoices`, trend: trendOf(now.total, before.total), tone: 'success' };
+      return {
+        value: now.total,
+        format: 'money',
+        hint: `${now.count} invoices`,
+        trend: trendOf(now.total, before.total),
+        trendLabel: 'vs same days last month',
+        spark,
+        tone: 'success',
+        to: '/app/reports/sales-register',
+      };
     },
   },
   {
@@ -123,14 +160,25 @@ const WIDGETS = [
     requires: ['invoices.view', 'products.cost.view'],
     load: async (ctx) => {
       const w = windows(ctx.tz);
-      const [row] = await Invoice.aggregate([
-        { $match: { ...base(ctx), status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: w.monthStart, $lt: w.tomorrow }, ...scopeOf(ctx, 'salesman') } },
-        { $unwind: '$items' },
-        { $group: { _id: null, sales: { $sum: '$items.taxableAmount' }, cost: { $sum: { $multiply: ['$items.costPrice', '$items.qty'] } } } },
-      ]);
-      const sales = r2(row?.sales);
-      const gp = r2(sales - Number(row?.cost || 0));
-      return { value: gp, format: 'money', hint: sales ? `Margin ${r2((gp / sales) * 100)}% on ${sales.toLocaleString('en-IN')} sales` : 'No sales yet', tone: gp < 0 ? 'destructive' : 'success' };
+      const gpOf = async (from, to) => {
+        const [row] = await Invoice.aggregate([
+          { $match: { ...base(ctx), status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: from, $lt: to }, ...scopeOf(ctx, 'salesman') } },
+          { $unwind: '$items' },
+          { $group: { _id: null, sales: { $sum: '$items.taxableAmount' }, cost: { $sum: { $multiply: ['$items.costPrice', '$items.qty'] } } } },
+        ]);
+        const sales = r2(row?.sales);
+        return { sales, gp: r2(sales - Number(row?.cost || 0)) };
+      };
+      const [{ sales, gp }, before] = await Promise.all([gpOf(w.monthStart, w.tomorrow), gpOf(w.lastMonthStart, w.lastMonthSameDay)]);
+      return {
+        value: gp,
+        format: 'money',
+        hint: sales ? `Margin ${r2((gp / sales) * 100)}% on ${sales.toLocaleString('en-IN')} sales` : 'No sales yet',
+        trend: trendOf(gp, before.gp),
+        trendLabel: 'vs same days last month',
+        tone: gp < 0 ? 'destructive' : 'success',
+        to: '/app/reports/profit-loss',
+      };
     },
   },
   {
@@ -143,12 +191,22 @@ const WIDGETS = [
     load: async (ctx) => {
       const w = windows(ctx.tz);
       const match = { ...base(ctx), status: 'RECEIVED', ...scopeOf(ctx, 'collectedBy') };
-      const [now, before, today] = await Promise.all([
+      const [now, before, today, spark] = await Promise.all([
         sumOf(Payment, match, 'amount', 'paymentDate', w.monthStart, w.tomorrow),
         sumOf(Payment, match, 'amount', 'paymentDate', w.lastMonthStart, w.lastMonthSameDay),
         sumOf(Payment, match, 'amount', 'paymentDate', w.today, w.tomorrow),
+        dailyOf(ctx, Payment, match, 'amount', 'paymentDate', monthDays(ctx)),
       ]);
-      return { value: now.total, format: 'money', hint: `Today ${today.total.toLocaleString('en-IN')}`, trend: trendOf(now.total, before.total), tone: 'info' };
+      return {
+        value: now.total,
+        format: 'money',
+        hint: `Today ${today.total.toLocaleString('en-IN')}`,
+        trend: trendOf(now.total, before.total),
+        trendLabel: 'vs same days last month',
+        spark,
+        tone: 'info',
+        to: '/app/reports/receipt-register',
+      };
     },
   },
   {
@@ -164,6 +222,46 @@ const WIDGETS = [
       const [all] = await Invoice.aggregate([{ $match: match }, { $group: { _id: null, due: { $sum: '$balanceDue' } } }]);
       const [overdue] = await Invoice.aggregate([{ $match: { ...match, dueDate: { $lt: today } } }, { $group: { _id: null, due: { $sum: '$balanceDue' }, n: { $sum: 1 } } }]);
       return { value: r2(all?.due), format: 'money', hint: `${overdue?.n || 0} overdue · ${r2(overdue?.due).toLocaleString('en-IN')}`, tone: overdue?.n ? 'warning' : 'muted' };
+    },
+  },
+  {
+    key: 'outlets-billed',
+    title: 'Outlets billed this month',
+    type: 'kpi',
+    icon: 'Store',
+    roles: [A, M, S],
+    requires: ['invoices.view'],
+    load: async (ctx) => {
+      const w = windows(ctx.tz);
+      const match = { ...base(ctx), status: { $in: LIVE_INVOICE }, ...scopeOf(ctx, 'salesman') };
+      const outlets = async (from, to) => (await Invoice.distinct('customerId', { ...match, invoiceDate: { $gte: from, $lt: to } })).length;
+      const [now, before] = await Promise.all([outlets(w.monthStart, w.tomorrow), outlets(w.lastMonthStart, w.lastMonthSameDay)]);
+      return { value: now, format: 'number', hint: `${before} by this day last month`, trend: trendOf(now, before), trendLabel: 'vs same days last month', tone: 'violet', to: '/app/reports/customer-health' };
+    },
+  },
+  {
+    key: 'customers-at-risk',
+    title: 'Customers slipping away',
+    type: 'kpi',
+    icon: 'AlarmClock',
+    roles: [A, M],
+    requires: ['invoices.view', 'customers.view'],
+    load: async (ctx) => {
+      const now = Date.now();
+      const rows = await Invoice.aggregate([
+        { $match: { ...base(ctx), status: { $in: LIVE_INVOICE }, ...scopeOf(ctx, 'salesman') } },
+        { $group: { _id: '$customerId', last: { $max: '$invoiceDate' } } },
+      ]);
+      const since = rows.map((x) => Math.floor((now - new Date(x.last)) / 86400000));
+      const slipping = since.filter((d) => d > 30 && d <= 90).length;
+      const lost = since.filter((d) => d > 90).length;
+      return {
+        value: slipping,
+        format: 'number',
+        hint: `No order in 31-90 days · ${lost} lost (90+ days)`,
+        tone: slipping ? 'warning' : 'success',
+        to: '/app/reports/customer-health?status=NEEDS',
+      };
     },
   },
   {
