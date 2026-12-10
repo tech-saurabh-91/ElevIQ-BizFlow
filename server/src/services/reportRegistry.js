@@ -23,6 +23,7 @@ import VanAssignment from '../models/VanAssignment.js';
 import Warehouse from '../models/Warehouse.js';
 import Attendance from '../models/Attendance.js';
 import Route from '../models/Route.js';
+import Scheme from '../models/Scheme.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 import { lateMovementIds } from './yearCloseService.js';
 import { CUSTOMER_LEGS, SUPPLIER_LEGS } from './ledgerService.js';
@@ -2625,6 +2626,319 @@ const periodComparison = {
   },
 };
 
+/**
+ * Where the sales come from: every shop with a GPS point as a pin (sized by
+ * what it bought in the period), and the table by city - shops, shops
+ * billed, sales and share. Shops without a location are counted, not mapped.
+ */
+const salesMap = {
+  code: 'sales-map',
+  group: 'MIS',
+  title: 'Sales Map',
+  description: 'Shops on a map sized by what they bought, with a 3D view, and sales by city: where the business is strong and where shops are not buying.',
+  icon: 'MapPin',
+  view: 'map',
+  requires: ['invoices.view', 'customers.view'],
+  filters: ['dateRange', 'salesman'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const scopeIds = scopeIdsOf(ctx);
+    const owner = p.salesman ? { assignedTo: oid(p.salesman) } : scopeIds ? { assignedTo: { $in: scopeIds } } : {};
+    const customers = await Customer.find({ ...owner, isActive: { $ne: false } })
+      .select('name assignedTo route address.city address.gps gps')
+      .lean();
+    const sales = await Invoice.aggregate([
+      {
+        $match: {
+          companyId: oid(ctx.companyId),
+          isDeleted: { $ne: true },
+          status: { $in: LIVE_INVOICE },
+          invoiceDate: { $gte: from, $lt: to },
+          customerId: { $in: customers.map((c) => c._id) },
+        },
+      },
+      { $group: { _id: '$customerId', value: { $sum: '$total' }, bills: { $sum: 1 }, last: { $max: '$invoiceDate' } } },
+    ]);
+    const byCustomer = new Map(sales.map((s) => [String(s._id), s]));
+    const people = await names(User, customers.map((c) => c.assignedTo));
+    const gpsOf = (c) => [c.address?.gps, c.gps].find((g) => g && Number.isFinite(g.lat) && Number.isFinite(g.lng) && !(g.lat === 0 && g.lng === 0)) || null;
+    const located = (c) => Boolean(gpsOf(c));
+    const points = customers.filter(located).map((c) => {
+      const s = byCustomer.get(String(c._id));
+      return {
+        id: String(c._id),
+        name: c.name,
+        city: c.address?.city || '',
+        salesman: people.get(String(c.assignedTo)) || '',
+        lat: gpsOf(c).lat,
+        lng: gpsOf(c).lng,
+        value: r2(s?.value),
+        bills: s?.bills || 0,
+      };
+    });
+    const total = sales.reduce((t, s) => t + Number(s.value || 0), 0);
+    const cities = new Map();
+    customers.forEach((c) => {
+      const k = (c.address?.city || '').trim() || 'No city';
+      const t = cities.get(k) || { city: k, shops: 0, mapped: 0, billed: 0, sales: 0, bills: 0 };
+      const s = byCustomer.get(String(c._id));
+      t.shops += 1;
+      if (located(c)) t.mapped += 1;
+      if (s) {
+        t.billed += 1;
+        t.sales += Number(s.value || 0);
+        t.bills += s.bills;
+      }
+      cities.set(k, t);
+    });
+    const rows = [...cities.values()]
+      .map((t) => ({ ...t, sales: r2(t.sales), notBilled: t.shops - t.billed, coverage: pct(t.billed, t.shops), perShop: t.billed ? r2(t.sales / t.billed) : 0, share: pct(t.sales, total) }))
+      .sort((a, b) => b.sales - a.sales);
+    const columns = [
+      col('city', 'City / area'),
+      col('shops', 'Shops', 'number'),
+      col('mapped', 'On the map', 'number'),
+      col('billed', 'Billed', 'number'),
+      { ...col('notBilled', 'Not billed', 'number'), tone: 'out' },
+      noTotal(col('coverage', 'Billed %', 'percent')),
+      col('bills', 'Invoices', 'number'),
+      { ...col('sales', 'Sales', 'money'), tone: 'in' },
+      noTotal(col('perShop', 'Per billed shop', 'money')),
+      noTotal(col('share', 'Share', 'percent')),
+    ];
+    const out = finish(columns, rows);
+    out.totals.coverage = pct(out.totals.billed, out.totals.shops);
+    const unmapped = customers.length - points.length;
+    out.summary = [
+      { label: 'Shops on the map', qty: points.length, strong: true },
+      { label: 'Billed in the period', qty: out.totals.billed || 0, tone: 'in', value: r2(total), cost: false },
+      { label: 'Not billed', qty: out.totals.notBilled || 0, tone: 'out' },
+      { label: 'No location yet', qty: unmapped },
+    ];
+    out.points = points;
+    out.note = `Pins are shops with a GPS location (set on the customer); bigger and greener = bought more in the period, grey = no bill in the period.${unmapped ? ` ${unmapped} shop(s) have no location yet and are only in the table.` : ''}`;
+    return out;
+  },
+};
+
+const GAP_TOP = 10;
+
+/**
+ * Cross-sell gaps: the top products (by sales in the period) across the
+ * top, the customers who bought in the period down the side; a blank cell is
+ * a top product the shop does not buy - the next thing to offer.
+ */
+const productGaps = {
+  code: 'product-gaps',
+  group: 'MIS',
+  title: 'Product Gap Matrix',
+  description: `What each shop buys out of your top ${GAP_TOP} products, and what it does not - the cross-sell list for the salesman.`,
+  icon: 'Boxes',
+  requires: ['invoices.view', 'customers.view'],
+  filters: ['dateRange', 'salesman'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const match = {
+      companyId: oid(ctx.companyId),
+      isDeleted: { $ne: true },
+      status: { $in: LIVE_INVOICE },
+      invoiceDate: { $gte: from, $lt: to },
+      ...(p.salesman ? { salesman: oid(p.salesman) } : ownScope(ctx)),
+    };
+    const lines = await Invoice.aggregate([
+      { $match: match },
+      { $unwind: '$items' },
+      { $match: { 'items.isFree': { $ne: true } } },
+      { $group: { _id: { c: '$customerId', p: '$items.product' }, qty: { $sum: '$items.qty' }, value: { $sum: '$items.taxableAmount' } } },
+    ]);
+    const byProduct = new Map();
+    lines.forEach((l) => byProduct.set(String(l._id.p), (byProduct.get(String(l._id.p)) || 0) + Number(l.value || 0)));
+    const top = [...byProduct.entries()].sort((a, b) => b[1] - a[1]).slice(0, GAP_TOP).map(([id]) => id);
+    const [products, customers] = await Promise.all([
+      Product.find({ _id: { $in: top } }).select('name sku').lean(),
+      Customer.find({ _id: { $in: [...new Set(lines.map((l) => String(l._id.c)))] } }).select('name assignedTo').lean(),
+    ]);
+    const pName = new Map(products.map((x) => [String(x._id), x.name]));
+    const people = await names(User, customers.map((c) => c.assignedTo));
+    const cell = new Map(lines.map((l) => [`${l._id.c}|${l._id.p}`, l]));
+    const spent = new Map();
+    lines.forEach((l) => spent.set(String(l._id.c), (spent.get(String(l._id.c)) || 0) + Number(l.value || 0)));
+    const rows = customers
+      .map((c) => {
+        const id = String(c._id);
+        const row = { customer: c.name, salesman: people.get(String(c.assignedTo)) || '' };
+        const sales = spent.get(id) || 0;
+        const missing = [];
+        top.forEach((pid, i) => {
+          const l = cell.get(`${id}|${pid}`);
+          row[`p${i}`] = l ? r2(l.qty) : null;
+          if (!l) missing.push(pName.get(pid) || 'Product');
+        });
+        return { ...row, sales: r2(sales), bought: top.length - missing.length, gaps: missing.length, offer: missing.slice(0, 3).join(', ') };
+      })
+      .sort((a, b) => b.sales - a.sales);
+    const columns = [
+      col('customer', 'Customer'),
+      col('salesman', 'Salesman'),
+      { ...col('sales', 'Bought (before tax)', 'money'), tone: 'in' },
+      noTotal(col('bought', `Top ${top.length} bought`, 'number')),
+      { ...noTotal(col('gaps', 'Gaps', 'number')), tone: 'out' },
+      col('offer', 'Offer next'),
+      ...top.map((pid, i) => col(`p${i}`, pName.get(pid) || 'Product', 'number')),
+    ];
+    const out = finish(columns, rows);
+    // Per product: how many shops buy it (not a sum of quantities).
+    top.forEach((pid, i) => (out.totals[`p${i}`] = rows.filter((r) => r[`p${i}`] != null).length));
+    const reach = top.map((pid, i) => ({ name: pName.get(pid), shops: out.totals[`p${i}`] }));
+    const weakest = [...reach].sort((a, b) => a.shops - b.shops)[0];
+    const avg = rows.length ? r2(rows.reduce((t, r) => t + r.bought, 0) / rows.length) : 0;
+    out.summary = [
+      { label: 'Shops billed', qty: rows.length, strong: true },
+      { label: `Avg top products per shop (of ${top.length})`, qty: avg, tone: 'in' },
+      { label: 'Gaps to sell into', qty: rows.reduce((t, r) => t + r.gaps, 0), tone: 'out' },
+      { label: weakest ? `Least spread: ${weakest.name}` : 'Least spread', qty: weakest?.shops ?? 0 },
+    ];
+    out.note = `Columns are the top ${top.length} products by sales in the period (free goods left out); a number is the quantity the shop bought, a blank is a gap. The total row counts the shops buying each product. "Offer next" lists the biggest products the shop does not buy yet.`;
+    return out;
+  },
+};
+
+/**
+ * Was the scheme worth it? What it cost (scheme discount and free goods at
+ * cost) against how much more of its products sold while it ran, compared
+ * with the same number of days just before it started.
+ */
+const schemeEffectiveness = {
+  code: 'scheme-effectiveness',
+  group: 'MIS',
+  title: 'Scheme Effectiveness',
+  description: 'Each scheme: bills and shops reached, discount and free goods it cost, and the lift in sales of its products against the same days before it started.',
+  icon: 'TrendingUp',
+  requires: ['invoices.view'],
+  filters: ['dateRange'],
+  run: async (p, ctx) => {
+    const { from, to } = windowOf(p, ctx.tz);
+    const companyId = oid(ctx.companyId);
+    const live = { companyId, isDeleted: { $ne: true }, status: { $in: LIVE_INVOICE } };
+    const seeCost = ctx.can('products.cost.view');
+    const used = await Invoice.aggregate([
+      // Any line with a scheme ($ne: null on an array would drop bills that also have plain lines).
+      { $match: { ...live, invoiceDate: { $gte: from, $lt: to }, 'items.scheme': { $type: 'objectId' } } },
+      { $unwind: '$items' },
+      { $match: { 'items.scheme': { $type: 'objectId' } } },
+      {
+        $group: {
+          _id: '$items.scheme',
+          bills: { $addToSet: '$_id' },
+          customers: { $addToSet: '$customerId' },
+          qty: { $sum: { $cond: ['$items.isFree', 0, '$items.qty'] } },
+          sales: { $sum: { $cond: ['$items.isFree', 0, '$items.taxableAmount'] } },
+          discount: { $sum: { $cond: ['$items.isFree', 0, { $divide: [{ $multiply: ['$items.qty', '$items.unitPrice', { $ifNull: ['$items.schemeDiscountPercent', 0] }] }, 100] }] } },
+          freeQty: { $sum: { $cond: ['$items.isFree', '$items.qty', 0] } },
+          freeCost: { $sum: { $cond: ['$items.isFree', { $multiply: ['$items.qty', { $ifNull: ['$items.costPrice', 0] }] }, 0] } },
+        },
+      },
+    ]);
+    const usedBy = new Map(used.map((u) => [String(u._id), u]));
+    const schemes = await Scheme.find({
+      $or: [{ _id: { $in: used.map((u) => u._id) } }, { validFrom: { $lt: to }, $or: [{ validTo: null }, { validTo: { $gte: from } }] }],
+    })
+      .select('code name type productScope products categories brands validFrom validTo isActive')
+      .lean();
+    const productsOf = async (s) => {
+      if (s.productScope === 'ALL') return null;
+      if (s.productScope === 'CATEGORY') return (await Product.find({ category: { $in: s.categories } }).select('_id').lean()).map((x) => x._id);
+      if (s.productScope === 'BRAND') return (await Product.find({ brand: { $in: s.brands } }).select('_id').lean()).map((x) => x._id);
+      return s.products || [];
+    };
+    const salesOf = async (ids, a, b) => {
+      if (b <= a) return 0;
+      const [x] = await Invoice.aggregate([
+        { $match: { ...live, invoiceDate: { $gte: a, $lt: b } } },
+        { $unwind: '$items' },
+        { $match: { 'items.isFree': { $ne: true }, ...(ids ? { 'items.product': { $in: ids } } : {}) } },
+        { $group: { _id: null, v: { $sum: '$items.taxableAmount' } } },
+      ]);
+      return Number(x?.v || 0);
+    };
+    const DAY = 86400000;
+    const rows = await Promise.all(
+      schemes.map(async (s) => {
+        const u = usedBy.get(String(s._id)) || { bills: [], customers: [], qty: 0, sales: 0, discount: 0, freeQty: 0, freeCost: 0 };
+        // The days it ran inside the period, and as many days just before it started.
+        // Scheme dates are company days.
+        const opens = startOfDay(dayKey(s.validFrom, ctx.tz), ctx.tz);
+        const closes = s.validTo ? dayjs(startOfDay(dayKey(s.validTo, ctx.tz), ctx.tz)).add(1, 'day').valueOf() : Infinity;
+        const start = new Date(Math.max(from, opens));
+        const end = new Date(Math.min(to, closes, Date.now()));
+        const days = end > start ? Math.ceil((end - start) / DAY) : 0; // today counts as a day
+        const ids = await productsOf(s);
+        // Free goods: only the free line carries the scheme - the paid lines of its products on those bills are what it sold.
+        if (s.type === 'FREE_GOODS' && u.bills.length) {
+          const [x] = await Invoice.aggregate([
+            { $match: { _id: { $in: u.bills } } },
+            { $unwind: '$items' },
+            { $match: { 'items.isFree': { $ne: true }, ...(ids ? { 'items.product': { $in: ids } } : {}) } },
+            { $group: { _id: null, qty: { $sum: '$items.qty' }, sales: { $sum: '$items.taxableAmount' } } },
+          ]);
+          Object.assign(u, { qty: Number(x?.qty || 0), sales: Number(x?.sales || 0) });
+        }
+        const [during, before] = days ? await Promise.all([salesOf(ids, start, end), salesOf(ids, new Date(opens - days * DAY), opens)]) : [0, 0];
+        const cost = r2(u.discount + (seeCost ? u.freeCost : 0));
+        const extra = during - before;
+        return {
+          scheme: s.code ? `${s.code} - ${s.name}` : s.name,
+          type: { FREE_GOODS: 'Free goods', QTY_DISCOUNT: 'Qty discount', VALUE_DISCOUNT: 'Value discount' }[s.type] || s.type,
+          runs: `${dayjs(s.validFrom).format('DD MMM YY')} - ${s.validTo ? dayjs(s.validTo).format('DD MMM YY') : 'open'}${s.isActive === false ? ' (off)' : ''}`,
+          days,
+          bills: u.bills.length,
+          customers: u.customers.length,
+          qty: r2(u.qty),
+          sales: r2(u.sales),
+          discount: r2(u.discount),
+          freeQty: r2(u.freeQty),
+          freeGoodsCost: r2(u.freeCost),
+          schemeCost: cost,
+          before: r2(before),
+          during: r2(during),
+          uplift: before > 0 ? pct(extra, before) : null,
+          perRupee: cost > 0 ? r2(extra / cost) : null,
+        };
+      })
+    );
+    rows.sort((a, b) => b.sales - a.sales || b.days - a.days);
+    const columns = [
+      col('scheme', 'Scheme'),
+      col('type', 'Type'),
+      col('runs', 'Runs'),
+      noTotal(col('days', 'Days in period', 'number')),
+      col('bills', 'Bills with it', 'number'),
+      col('customers', 'Shops reached', 'number'),
+      col('qty', 'Qty sold on it', 'number'),
+      { ...col('sales', 'Sales on it (before tax)', 'money'), tone: 'in' },
+      col('discount', 'Scheme discount', 'money'),
+      col('freeQty', 'Free qty given', 'number'),
+      ...(seeCost ? [col('freeGoodsCost', 'Free goods at cost', 'money')] : []),
+      { ...col('schemeCost', 'Scheme cost', 'money'), tone: 'out' },
+      col('before', 'Its products: same days before', 'money'),
+      col('during', 'Its products: while running', 'money'),
+      noTotal(col('uplift', 'Lift %', 'percent')),
+      noTotal(col('perRupee', 'Extra sales per ₹1 spent', 'number')),
+    ];
+    const out = finish(columns, rows);
+    out.totals.uplift = out.totals.before > 0 ? pct(out.totals.during - out.totals.before, out.totals.before) : null;
+    out.totals.perRupee = out.totals.schemeCost > 0 ? r2((out.totals.during - out.totals.before) / out.totals.schemeCost) : null;
+    out.summary = [
+      { label: 'Schemes in the period', qty: rows.length, strong: true },
+      { label: 'Sales on schemes', value: out.totals.sales || 0, tone: 'in', cost: false },
+      { label: 'Scheme cost', value: out.totals.schemeCost || 0, tone: 'out', cost: false },
+      { label: 'Lift % (all schemes)', qty: out.totals.uplift },
+    ];
+    out.note = `Scheme cost = the scheme's share of the discount${seeCost ? ' + free goods at cost' : ''}. Lift compares sales (before tax) of the scheme's products on the days it ran in the period with the same number of days just before it started - other things (season, new shops) move sales too, so read it as a guide. Extra sales per ₹1 = (while running - before) ÷ scheme cost.`;
+    return out;
+  },
+};
+
 // ===========================================================================
 // Salesman cash book
 // ===========================================================================
@@ -2846,6 +3160,9 @@ export const REPORTS = [
   orderFulfilment,
   cashFlow,
   periodComparison,
+  salesMap,
+  productGaps,
+  schemeEffectiveness,
   targetAchievement,
   customerList,
   productList,

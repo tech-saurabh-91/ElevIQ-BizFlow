@@ -16,6 +16,7 @@ import {
   Landmark,
   LayoutGrid,
   LineChart,
+  MapPin,
   Package,
   PackageX,
   PiggyBank,
@@ -41,7 +42,7 @@ import { cn } from '@/utils/cn';
  * lists, under a greeting banner with quick actions.
  */
 
-const ICONS = { AlarmClock, AlertTriangle, Award, Boxes, ClipboardList, HandCoins, IndianRupee, Landmark, LineChart, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
+const ICONS = { AlarmClock, AlertTriangle, Award, Boxes, ClipboardList, HandCoins, IndianRupee, Landmark, LineChart, MapPin, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
 
 // Tile colours by tone: gradient, icon chip.
 const TONE = {
@@ -310,6 +311,16 @@ export function ListCard({ w, money }) {
         </span>
         <h2 className="font-semibold">{w.title}</h2>
       </div>
+      {!w.error && w.data?.headline && (
+        <div className="mb-1">
+          <p className="text-xs text-muted-foreground">{w.data.headline}</p>
+          {w.data.progress != null && (
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={w.data.progress} aria-valuemin={0} aria-valuemax={100}>
+              <div className="h-full rounded-full bg-emerald-500" style={{ width: `${w.data.progress}%` }} />
+            </div>
+          )}
+        </div>
+      )}
       {w.error ? (
         <p className="py-4 text-sm text-muted-foreground">{w.error}</p>
       ) : !rows.length ? (
@@ -351,11 +362,31 @@ export function ListCard({ w, money }) {
   );
 }
 
+/** The salesman's day, shown at the top of their home: today's beat and cash in hand. */
+const MY_DAY = ['my-beat', 'cash-in-hand'];
+export function MyDay({ company }) {
+  const { data: widgets = [] } = useWidgets();
+  const money = (v) => formatMoney(v || 0, company?.currency || 'INR', undefined, { decimals: 0 });
+  const beat = widgets.find((w) => w.key === 'my-beat');
+  const cash = widgets.find((w) => w.key === 'cash-in-hand');
+  if (!beat && !cash) return null;
+  return (
+    <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {beat && (
+        <div className="lg:col-span-2">
+          <ListCard w={beat} money={money} />
+        </div>
+      )}
+      {cash && <KpiTile w={cash} money={money} />}
+    </div>
+  );
+}
+
 /** Just the charts and lists (the salesman's home keeps its own day view on top). */
 export function WidgetBoard({ company }) {
   const { data: widgets = [] } = useWidgets();
   const money = (v) => formatMoney(v || 0, company?.currency || 'INR', undefined, { decimals: 0 });
-  const shown = widgets.filter((w) => w.type !== 'kpi');
+  const shown = widgets.filter((w) => w.type !== 'kpi' && !MY_DAY.includes(w.key));
   if (!shown.length) return null;
   return (
     <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">

@@ -11,6 +11,9 @@ import Visit from '../models/Visit.js';
 import StockRequest from '../models/StockRequest.js';
 import PurchaseBill from '../models/PurchaseBill.js';
 import Target from '../models/Target.js';
+import BeatPlan from '../models/BeatPlan.js';
+import Customer from '../models/Customer.js';
+import Route from '../models/Route.js';
 import { startOfDay, dayKey } from './fieldForceService.js';
 import { findReport } from './reportRegistry.js';
 
@@ -580,7 +583,142 @@ const ALERTS = {
     return { rows, empty: 'All clear - nothing needs attention right now' };
   },
 };
-WIDGETS.unshift(ALERTS);
+/**
+ * The salesman's home: today's beat shop by shop (billed, visited, still to
+ * go) and the cash in hand to give in.
+ */
+const MY_BEAT = {
+  key: 'my-beat',
+  title: "Today's beat",
+  type: 'list',
+  icon: 'MapPin',
+  roles: [S],
+  requires: ['fieldforce.visits.view'],
+  load: async (ctx) => {
+    const w = windows(ctx.tz);
+    const me = oid(ctx.user.id);
+    const plan = await BeatPlan.findOne({ salesman: me, day: dayKey(new Date(), ctx.tz) }).select('route').lean();
+    if (!plan) return { rows: [], empty: 'No beat planned for today - ask your manager, or visit any shop from Sales.' };
+    const [route, shops, visits, bills] = await Promise.all([
+      Route.findById(plan.route).select('name').lean(),
+      Customer.find({ route: plan.route, isActive: { $ne: false } }).select('name address.city').sort({ name: 1 }).lean(),
+      Visit.find({ salesman: me, visitDay: { $gte: w.today, $lt: w.tomorrow } }).select('customerId status outcome').lean(),
+      Invoice.aggregate([
+        { $match: { ...base(ctx), salesman: me, status: { $in: LIVE_INVOICE }, invoiceDate: { $gte: w.today, $lt: w.tomorrow } } },
+        { $group: { _id: '$customerId', v: { $sum: '$total' } } },
+      ]),
+    ]);
+    const visitOf = new Map();
+    visits.forEach((v) => {
+      const k = String(v.customerId);
+      // A finished visit says more than a plan or an open one.
+      if (!visitOf.has(k) || v.status === 'COMPLETED' || v.status === 'IN_PROGRESS') visitOf.set(k, v);
+    });
+    const billed = new Map(bills.map((b) => [String(b._id), b.v]));
+    const STEP = { billed: 0, open: 1, todo: 2, visited: 3 };
+    const rows = shops
+      .map((c) => {
+        const k = String(c._id);
+        const v = visitOf.get(k);
+        const value = billed.get(k) || 0;
+        const state = value > 0 ? 'billed' : v?.status === 'IN_PROGRESS' ? 'open' : v?.status === 'COMPLETED' ? 'visited' : 'todo';
+        const subtitle = {
+          billed: 'Billed today',
+          open: 'Checked in now',
+          visited: v?.outcome === 'ORDER_TAKEN' ? 'Order taken' : 'Visited - no bill',
+          todo: c.address?.city ? `Not visited yet · ${c.address.city}` : 'Not visited yet',
+        }[state];
+        return { state, title: c.name, subtitle, value, format: 'money', tone: { billed: 'success', open: 'brand', visited: 'warning', todo: undefined }[state], to: '/app/sales' };
+      })
+      .sort((a, b) => STEP[a.state] - STEP[b.state]);
+    const done = rows.filter((r) => r.state !== 'todo').length;
+    return {
+      headline: `${route?.name || 'Beat'} · ${done} of ${rows.length} shops visited · ${rows.filter((r) => r.state === 'billed').length} billed`,
+      progress: rows.length ? Math.round((done / rows.length) * 100) : 0,
+      rows: rows.slice(0, 12).map(({ state, ...r }) => r),
+      empty: 'No shops on this beat yet',
+    };
+  },
+};
+
+const CASH_IN_HAND = {
+  key: 'cash-in-hand',
+  title: 'Cash in hand today',
+  type: 'kpi',
+  icon: 'Wallet',
+  roles: [S],
+  requires: ['payments.view'],
+  load: async (ctx) => {
+    const today = dayKey(new Date(), ctx.tz);
+    const { rows } = await findReport('salesman-cash').run({ from: today, to: today, salesman: ctx.user.id }, ctx);
+    const t = rows.reduce((a, r) => ({ cash: a.cash + r.cash, spent: a.spent + r.approved + r.pending, left: a.left + r.withSalesman }), { cash: 0, spent: 0, left: 0 });
+    return {
+      value: r2(t.left),
+      format: 'money',
+      hint: `Cash collected ${r2(t.cash).toLocaleString('en-IN')} · expenses from it ${r2(t.spent).toLocaleString('en-IN')}`,
+      tone: t.left > 0 ? 'warning' : 'success',
+      to: '/app/day-cashout',
+    };
+  },
+};
+
+/** The manager's home: each salesman's day so far. */
+const TEAM_LIVE = {
+  key: 'team-live',
+  title: 'Team today',
+  type: 'list',
+  icon: 'Users',
+  roles: [A, M],
+  requires: ['fieldforce.attendance.view', 'invoices.view'],
+  wide: true,
+  load: async (ctx) => {
+    const w = windows(ctx.tz);
+    const scope = scopeIdsOf(ctx);
+    const reps = await User.find({ role: S, isActive: true, ...(scope ? { _id: { $in: scope } } : {}) }).select('name').lean();
+    const ids = reps.map((u) => u._id);
+    const today = { $gte: w.today, $lt: w.tomorrow };
+    const [att, visits, sales, cash] = await Promise.all([
+      Attendance.find({ user: { $in: ids }, day: today }).select('user checkIn checkOut isCheckedIn').lean(),
+      Visit.aggregate([
+        { $match: { ...base(ctx), salesman: { $in: ids }, visitDay: today, status: { $in: ['IN_PROGRESS', 'COMPLETED'] } } },
+        { $group: { _id: '$salesman', calls: { $sum: 1 }, productive: { $sum: { $cond: [{ $in: ['$outcome', ['ORDER_TAKEN', 'INVOICED']] }, 1, 0] } } } },
+      ]),
+      Invoice.aggregate([
+        { $match: { ...base(ctx), salesman: { $in: ids }, status: { $in: LIVE_INVOICE }, invoiceDate: today } },
+        { $group: { _id: '$salesman', v: { $sum: '$total' } } },
+      ]),
+      Payment.aggregate([
+        { $match: { ...base(ctx), collectedBy: { $in: ids }, status: 'RECEIVED', paymentDate: today } },
+        { $group: { _id: '$collectedBy', v: { $sum: '$amount' } } },
+      ]),
+    ]);
+    const map = (list, key = '_id') => new Map(list.map((x) => [String(x[key]), x]));
+    const [a, v, s, c] = [map(att, 'user'), map(visits), map(sales), map(cash)];
+    const time = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: ctx.tz, hour: 'numeric', minute: '2-digit' }).format(new Date(d));
+    const rows = reps
+      .map((u) => {
+        const k = String(u._id);
+        const day = a.get(k);
+        const calls = v.get(k)?.calls || 0;
+        const productive = v.get(k)?.productive || 0;
+        const status = !day?.checkIn?.at ? 'Not marked in' : day.isCheckedIn ? `In since ${time(day.checkIn.at)}` : `Out at ${day.checkOut?.at ? time(day.checkOut.at) : '-'}`;
+        const sold = r2(s.get(k)?.v);
+        return {
+          title: u.name,
+          subtitle: `${status} · ${calls} call${calls === 1 ? '' : 's'}, ${productive} productive · collected ${r2(c.get(k)?.v).toLocaleString('en-IN')}`,
+          value: sold,
+          format: 'money',
+          tone: !day?.checkIn?.at ? 'destructive' : sold > 0 ? 'success' : 'warning',
+          to: `/app/reports/salesman-scorecard?from=${dayKey(new Date(), ctx.tz)}&to=${dayKey(new Date(), ctx.tz)}`,
+        };
+      })
+      .sort((x, y) => y.value - x.value);
+    const inField = rows.filter((r) => !r.subtitle.startsWith('Not marked in')).length;
+    return { headline: `${inField} of ${rows.length} salesmen marked in today`, rows, empty: 'No salesmen yet' };
+  },
+};
+
+WIDGETS.unshift(ALERTS, TEAM_LIVE, MY_BEAT, CASH_IN_HAND);
 
 export const DASHBOARD_WIDGETS = WIDGETS;
 export const findWidget = (key) => WIDGETS.find((w) => w.key === key) || null;

@@ -85,6 +85,7 @@ export const catalog = asyncHandler(async (req, res) => {
     filters: r.filters,
     statuses: r.statuses || null,
     groupBy: r.groupBy || null,
+    view: r.view || null,
   }));
   const groups = Object.entries(REPORT_GROUPS).map(([key, g]) => ({ key, label: g.label, count: reports.filter((r) => r.group === key).length }));
   return success(res, { data: { groups, reports, canExport: ctx.can('reports.export') } });
@@ -108,6 +109,8 @@ export const run = asyncHandler(async (req, res) => {
       summary: visible.summary,
       note: result.note || '',
       truncated: Boolean(result.truncated),
+      // Map reports: the pins (shop, location and sales - no cost figures).
+      points: result.points || null,
       period: window ? { from: window.fromKey, to: window.toKey } : null,
     },
   });

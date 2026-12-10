@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -17,6 +17,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { formatDate, formatMoney, formatNumber } from '@/utils/format';
 import { cn } from '@/utils/cn';
 import { firstOfMonth, todayKey, periodOptions } from '@/utils/periods';
+
+const SalesMap = lazy(() => import('@/components/company/SalesMap'));
 
 /**
  * One report from the hub: its filters (as the server's registry declares
@@ -245,6 +247,12 @@ export default function ReportViewer() {
             </div>
           ))}
         </div>
+      )}
+
+      {meta?.view === 'map' && data?.points && (
+        <Suspense fallback={<Skeleton className="h-[460px] w-full rounded-2xl" />}>
+          <SalesMap points={data.points} money={money} />
+        </Suspense>
       )}
 
       {data?.note && (

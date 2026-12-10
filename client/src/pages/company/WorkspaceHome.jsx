@@ -25,7 +25,7 @@ import StatCard, { STAT_GRID } from '@/components/company/stat-card';
 import { useAuth } from '@/hooks/useAuth';
 import { usePermissions } from '@/hooks/usePermissions';
 import { formatMoney, formatNumber, formatDate } from '@/utils/format';
-import RoleDashboard, { WidgetBoard } from '@/components/company/RoleDashboard';
+import RoleDashboard, { MyDay, WidgetBoard } from '@/components/company/RoleDashboard';
 import YearEndBanner from '@/components/company/year-end-banner';
 
 /** "Good morning" etc. by the device clock. */
@@ -248,6 +248,8 @@ export default function WorkspaceHome() {
           tone="muted"
         />
       </div>
+
+      <MyDay company={company} />
 
       <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ---- Quick actions ---- */}

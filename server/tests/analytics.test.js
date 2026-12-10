@@ -248,3 +248,75 @@ describe('Phase 2: RFM, profitability, fill rate, cash flow, comparison, alerts'
     expect(titles).toMatch(/1 big buyer gone quiet/);
   });
 });
+
+describe('Phase 3: sales map, gap matrix, schemes, role home', () => {
+  beforeAll(async () => {
+    const Customer = (await import('../src/models/Customer.js')).default;
+    const Route = (await import('../src/models/Route.js')).default;
+    const BeatPlan = (await import('../src/models/BeatPlan.js')).default;
+    await inTenant(async () => {
+      await Customer.updateOne({ _id: state.c1 }, { $set: { 'address.gps': { lat: 18.52, lng: 73.85 } } });
+      const route = await Route.create({ name: 'Pune East', code: 'PE' });
+      await Customer.updateMany({ _id: { $in: [state.c1, state.c2] } }, { $set: { route: route._id } });
+      await BeatPlan.create({ route: route._id, salesman: state.raviId, day: today() });
+    });
+    state.ravi = (await request.post('/api/auth/login').send({ identifier: 'ravi@anly.test', password: PASSWORD })).body.data.accessToken;
+  });
+
+  test('sales map: pins for shops with a location, the table by city', async () => {
+    const res = await run('sales-map', { from: today(), to: today() });
+    expect(res.status).toBe(200);
+    expect(res.body.data.points).toEqual([expect.objectContaining({ name: 'New Shop', lat: 18.52, lng: 73.85, value: 1200, bills: 1 })]);
+    expect(rowOf(res, 'city', 'Pune')).toMatchObject({ shops: 4, mapped: 1, billed: 2, notBilled: 2, sales: 1220, coverage: 50 });
+    expect(res.body.data.summary.find((t) => t.label === 'No location yet').qty).toBe(3);
+    const catalog = await get('/api/v1/reports/hub/catalog');
+    expect(catalog.body.data.reports.find((r) => r.code === 'sales-map').view).toBe('map');
+  });
+
+  test('gap matrix: what each shop buys of the top products, and what to offer', async () => {
+    const res = await run('product-gaps', { from: today(), to: today() });
+    expect(res.status).toBe(200);
+    const names = res.body.data.columns.slice(6).map((c) => c.label);
+    expect(names).toEqual(['Alpha', 'Beta', 'Gamma']);
+    expect(rowOf(res, 'customer', 'New Shop')).toMatchObject({ bought: 3, gaps: 0, p0: 10, p1: 10, p2: 10 });
+    expect(rowOf(res, 'customer', 'Never Shop')).toMatchObject({ bought: 1, gaps: 2, offer: 'Alpha, Beta', p0: null, p2: 4 });
+    expect(res.body.data.totals).toMatchObject({ p0: 1, p1: 1, p2: 2 });
+  });
+
+  test("salesman home: today's beat and cash in hand", async () => {
+    const res = await get('/api/v1/dashboard/widgets', {}, state.ravi);
+    expect(res.status).toBe(200);
+    const beat = res.body.data.find((w) => w.key === 'my-beat');
+    expect(beat.error).toBeUndefined();
+    expect(beat.data.headline).toBe('Pune East · 1 of 2 shops visited · 1 billed');
+    expect(beat.data.rows.map((r) => [r.title, r.subtitle])).toEqual([
+      ['New Shop', 'Billed today'],
+      ['Slipping Shop', 'Not visited yet · Pune'],
+    ]);
+    const cash = res.body.data.find((w) => w.key === 'cash-in-hand');
+    expect(cash.error).toBeUndefined();
+    expect(cash.data.value).toBe(0);
+    // The owner's panels are not on the salesman's home.
+    expect(res.body.data.find((w) => w.key === 'alerts' || w.key === 'team-live')).toBeUndefined();
+  });
+
+  test("manager home: each salesman's day", async () => {
+    const res = await get('/api/v1/dashboard/widgets');
+    const team = res.body.data.find((w) => w.key === 'team-live');
+    expect(team.error).toBeUndefined();
+    expect(team.data.headline).toBe('1 of 1 salesmen marked in today');
+    expect(team.data.rows[0]).toMatchObject({ title: 'Ravi', value: 1200, tone: 'success' });
+    expect(team.data.rows[0].subtitle).toMatch(/2 calls, 1 productive/);
+  });
+
+  test('scheme effectiveness: reach, cost and lift', async () => {
+    const scheme = await post('/api/v1/schemes', { name: 'Delta 2+1', type: 'FREE_GOODS', buyQty: 2, freeQty: 1, repeat: true, productScope: 'PRODUCT', products: [state.d], validFrom: today() });
+    expect(scheme.status).toBe(201);
+    const inv = await post('/api/v1/invoices', { customerId: state.c2, items: [{ product: state.d, qty: 2 }], issue: true });
+    expect(inv.status).toBe(201);
+    expect(inv.body.data.items.some((i) => i.isFree)).toBe(true);
+    const res = await run('scheme-effectiveness', { from: today(), to: today() });
+    expect(res.status).toBe(200);
+    expect(res.body.data.rows.find((r) => r.scheme.endsWith('Delta 2+1'))).toMatchObject({ type: 'Free goods', days: 1, bills: 1, customers: 1, qty: 2, sales: 20, freeQty: 1, freeGoodsCost: 5, schemeCost: 5, before: 0, during: 20, uplift: null, perRupee: 4 });
+  });
+});
