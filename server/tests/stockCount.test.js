@@ -13,7 +13,10 @@ let request;
 const PASSWORD = 'Count#Pass12345';
 const as = (token) => ({ Authorization: `Bearer ${token}` });
 const s = {};
-const day = (n) => dayjs().add(n, 'day').format('YYYY-MM-DD');
+// Days are the company's days (India), not the test machine's: they differ for part of the day.
+const TZ = 'Asia/Kolkata';
+const keyOf = (date) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(date));
+const day = (n) => dayjs(keyOf(Date.now())).add(n, 'day').format('YYYY-MM-DD');
 
 beforeAll(async () => {
   const { app } = await boot();
@@ -104,7 +107,7 @@ describe('Stock count', () => {
     expect(res.status).toBe(201);
     const StockMovement = (await import('../src/models/StockMovement.js')).default;
     const mv = await StockMovement.findOne({ refId: res.body.data.id }).skipTenant().lean();
-    expect(dayjs(mv.movedAt).format('YYYY-MM-DD') <= day(-1)).toBe(true);
+    expect(keyOf(mv.movedAt) <= day(-1)).toBe(true);
     // Today's document still moves now.
     const today = await post('/inventory/adjustments', { warehouse: s.wh.id, reason: 'DAMAGE', adjustmentDate: day(0), post: true, items: [{ product: s.chips.id, qty: -1 }] });
     const mv2 = await StockMovement.findOne({ refId: today.body.data.id }).skipTenant().lean();
