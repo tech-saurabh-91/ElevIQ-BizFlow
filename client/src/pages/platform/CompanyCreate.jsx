@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { AddressFields, LocaleFields, countryLocaleDefaults, checkContact, isIndiaCountry } from '@/components/company/form-utils';
 import { useCountries, findCountry, taxIdWording } from '@/hooks/useLocations';
+import { findPhoneCountry } from '@/lib/phoneCountries';
 import { Input, Select, Textarea, Field } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ErrorAlert } from '@/components/ui/alert';
@@ -202,6 +203,16 @@ export default function CompanyCreate() {
 
   const startMode = watch('startMode');
 
+  // Currency, time zone, financial year and tax follow the chosen country.
+  const { data: countries = [] } = useCountries();
+  const country = findCountry(countries, watch('country'));
+  const ids = { taxIdLabel: country?.tax?.taxIdLabel || 'GSTIN', ...taxIdWording(country) };
+  const applyCountry = (next) => {
+    const d = countryLocaleDefaults(next);
+    if (!d) return;
+    Object.entries(d).forEach(([k, v]) => setValue(k, v, { shouldDirty: true }));
+  };
+
   // Opened from a demo request (?lead=<id>): fill in what the lead told us,
   // and link the new company back to the lead once it is created.
   const [searchParams] = useSearchParams();
@@ -228,15 +239,17 @@ export default function CompanyCreate() {
     });
   }, [lead?.id]);
 
-  // Currency, time zone, financial year and tax follow the chosen country.
-  const { data: countries = [] } = useCountries();
-  const country = findCountry(countries, watch('country'));
-  const ids = { taxIdLabel: country?.tax?.taxIdLabel || 'GSTIN', ...taxIdWording(country) };
-  const applyCountry = (next) => {
-    const d = countryLocaleDefaults(next);
-    if (!d) return;
-    Object.entries(d).forEach(([k, v]) => setValue(k, v, { shouldDirty: true }));
-  };
+  // The lead's phone country is the best guess for the company's country, which
+  // decides currency, time zone and tax (GST slabs only apply to India).
+  useEffect(() => {
+    const iso = lead && findPhoneCountry(lead.countryCode || '+91')?.iso;
+    const match = iso && countries.find((c) => c.code === iso);
+    if (!match || findCountry(countries, getValues('country'))?.code === match.code) return;
+    setValue('country', match.name, { shouldDirty: true });
+    setValue('state', '', { shouldDirty: true });
+    applyCountry(match);
+  }, [lead?.id, countries.length]);
+
   useEffect(() => {
     if (country && !getValues('currency')) applyCountry(country);
   }, [country]);
@@ -404,6 +417,12 @@ export default function CompanyCreate() {
           description="Filled from the country. Currency, financial year and tax regime lock once the company records its first transaction."
         >
           <LocaleFields register={register} watch={watch} setValue={setValue} errors={errors} country={country} showRegime />
+          {country?.currency && watch('currency') && watch('currency') !== country.currency && (
+            <p className="mt-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {country.name} uses {country.currency}, but the currency is {watch('currency')}. Check the country: tax rules
+              (like India's GST slabs) follow the country, and it cannot change after the first transaction.
+            </p>
+          )}
         </Section>
 
         <Section icon={CreditCard} title="Plan & billing" description="How this tenant is provisioned">
