@@ -1,3 +1,4 @@
+import { CurrencyIcon } from '@/components/company/CurrencyIcon';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   FileText,
-  IndianRupee,
   LogIn,
   LogOut,
   MapPin,
@@ -263,7 +263,7 @@ export default function SalesVisit() {
               )}
               {!open.earlierDay && can('payments.create') && (
                 <Button variant="outline" size="sm" onClick={() => go(`/app/payments/new?customerId=${open.customerId}`)}>
-                  <IndianRupee className="h-4 w-4" /> Collect
+                  <CurrencyIcon className="h-4 w-4" /> Collect
                 </Button>
               )}
               {!open.earlierDay && can('creditnotes.create') && (

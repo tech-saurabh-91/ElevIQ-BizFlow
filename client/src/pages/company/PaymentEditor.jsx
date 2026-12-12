@@ -168,7 +168,7 @@ export default function PaymentEditor() {
   });
 
   const options = optionsQuery.data;
-  const currency = options?.settings?.currency || company?.currency || 'INR';
+  const currency = options?.settings?.currency || company?.currency;
   const money = (value) => formatMoney(value, currency);
 
   const invoicesById = useMemo(

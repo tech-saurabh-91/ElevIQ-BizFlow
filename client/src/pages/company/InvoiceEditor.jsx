@@ -444,7 +444,7 @@ export default function InvoiceEditor() {
     [pricedRows, productMap, options?.priceList, options?.settings, options?.customer]
   );
 
-  const currency = options?.settings?.currency || company?.currency || 'INR';
+  const currency = options?.settings?.currency || company?.currency;
   const money = (value) => formatMoney(value, currency);
 
   // ---- Save ---------------------------------------------------------------

@@ -34,7 +34,9 @@ export default function CompanyLayout() {
   // Applied during render (idempotent) so the first paint is already correct.
   setFormatDefaults({
     currency: settings?.currency || company?.currency,
-    locale: countryCode ? `en-${countryCode}` : undefined,
+    // Sent with the sign-in so the first paint already groups digits right
+    // (Ksh 1,571,403, not 15,71,403); the country list is only a fallback.
+    locale: company?.locale || (countryCode ? `en-${countryCode}` : undefined),
     timeZone: settings?.timezone || company?.timezone,
     dateFormat: settings?.dateFormat,
   });

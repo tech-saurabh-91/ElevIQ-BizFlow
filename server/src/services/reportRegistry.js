@@ -2923,7 +2923,7 @@ const schemeEffectiveness = {
       col('before', 'Its products: same days before', 'money'),
       col('during', 'Its products: while running', 'money'),
       noTotal(col('uplift', 'Lift %', 'percent')),
-      noTotal(col('perRupee', 'Extra sales per ₹1 spent', 'number')),
+      noTotal(col('perRupee', 'Extra sales per 1 spent on the scheme', 'number')),
     ];
     const out = finish(columns, rows);
     out.totals.uplift = out.totals.before > 0 ? pct(out.totals.during - out.totals.before, out.totals.before) : null;

@@ -1,3 +1,4 @@
+import { currentLocale } from '../utils/localeFormat.js';
 import mongoose from 'mongoose';
 import dayjs from 'dayjs';
 
@@ -119,7 +120,7 @@ const WIDGETS = [
       return {
         value: inv.total,
         format: 'money',
-        hint: `${inv.count} invoices · ${ord.count} orders booked (${ord.total.toLocaleString('en-IN')})`,
+        hint: `${inv.count} invoices · ${ord.count} orders booked (${ord.total.toLocaleString(currentLocale())})`,
         trend: trendOf(inv.total, before.total),
         trendLabel: 'vs same day last week',
         spark,
@@ -177,7 +178,7 @@ const WIDGETS = [
       return {
         value: gp,
         format: 'money',
-        hint: sales ? `Margin ${r2((gp / sales) * 100)}% on ${sales.toLocaleString('en-IN')} sales` : 'No sales yet',
+        hint: sales ? `Margin ${r2((gp / sales) * 100)}% on ${sales.toLocaleString(currentLocale())} sales` : 'No sales yet',
         trend: trendOf(gp, before.gp),
         trendLabel: 'vs same days last month',
         tone: gp < 0 ? 'destructive' : 'success',
@@ -204,7 +205,7 @@ const WIDGETS = [
       return {
         value: now.total,
         format: 'money',
-        hint: `Today ${today.total.toLocaleString('en-IN')}`,
+        hint: `Today ${today.total.toLocaleString(currentLocale())}`,
         trend: trendOf(now.total, before.total),
         trendLabel: 'vs same days last month',
         spark,
@@ -225,7 +226,7 @@ const WIDGETS = [
       const match = { ...base(ctx), status: { $in: LIVE_INVOICE }, balanceDue: { $gt: 0 }, ...scopeOf(ctx, 'salesman') };
       const [all] = await Invoice.aggregate([{ $match: match }, { $group: { _id: null, due: { $sum: '$balanceDue' } } }]);
       const [overdue] = await Invoice.aggregate([{ $match: { ...match, dueDate: { $lt: today } } }, { $group: { _id: null, due: { $sum: '$balanceDue' }, n: { $sum: 1 } } }]);
-      return { value: r2(all?.due), format: 'money', hint: `${overdue?.n || 0} overdue · ${r2(overdue?.due).toLocaleString('en-IN')}`, tone: overdue?.n ? 'warning' : 'muted' };
+      return { value: r2(all?.due), format: 'money', hint: `${overdue?.n || 0} overdue · ${r2(overdue?.due).toLocaleString(currentLocale())}`, tone: overdue?.n ? 'warning' : 'muted' };
     },
   },
   {
@@ -281,7 +282,7 @@ const WIDGETS = [
       const open = { ...base(ctx), status: { $in: ['POSTED', 'PARTIALLY_PAID'] }, balanceDue: { $gt: 0 } };
       const [all] = await PurchaseBill.aggregate([{ $match: open }, { $group: { _id: null, due: { $sum: '$balanceDue' } } }]);
       const [week] = await PurchaseBill.aggregate([{ $match: { ...open, dueDate: { $lt: weekEnd } } }, { $group: { _id: null, due: { $sum: '$balanceDue' }, n: { $sum: 1 } } }]);
-      return { value: r2(all?.due), format: 'money', hint: `${week?.n || 0} bill(s) due in 7 days · ${r2(week?.due).toLocaleString('en-IN')}`, tone: 'warning' };
+      return { value: r2(all?.due), format: 'money', hint: `${week?.n || 0} bill(s) due in 7 days · ${r2(week?.due).toLocaleString(currentLocale())}`, tone: 'warning' };
     },
   },
   {
@@ -326,7 +327,7 @@ const WIDGETS = [
         { $match: { ...base(ctx), status: 'PENDING_APPROVAL', ...scopeOf(ctx, 'salesman') } },
         { $group: { _id: null, n: { $sum: 1 }, value: { $sum: '$total' } } },
       ]);
-      return { value: row?.n || 0, format: 'number', hint: `Worth ${r2(row?.value).toLocaleString('en-IN')}`, tone: row?.n ? 'warning' : 'muted', to: '/app/orders?status=PENDING_APPROVAL' };
+      return { value: row?.n || 0, format: 'number', hint: `Worth ${r2(row?.value).toLocaleString(currentLocale())}`, tone: row?.n ? 'warning' : 'muted', to: '/app/orders?status=PENDING_APPROVAL' };
     },
   },
   {
@@ -515,7 +516,7 @@ const WIDGETS = [
       return {
         rows: docs.map((t) => {
           const pct = t.targetValue ? r2((t.achievedValue / t.targetValue) * 100) : 0;
-          return { title: t.salesmanName || 'Team', subtitle: `${t.periodLabel} · ${r2(t.achievedValue).toLocaleString('en-IN')} of ${r2(t.targetValue).toLocaleString('en-IN')}`, value: pct, format: 'percent', progress: Math.min(100, pct), tone: pct >= 100 ? 'success' : pct >= 60 ? 'brand' : 'warning' };
+          return { title: t.salesmanName || 'Team', subtitle: `${t.periodLabel} · ${r2(t.achievedValue).toLocaleString(currentLocale())} of ${r2(t.targetValue).toLocaleString(currentLocale())}`, value: pct, format: 'percent', progress: Math.min(100, pct), tone: pct >= 100 ? 'success' : pct >= 60 ? 'brand' : 'warning' };
         }),
         empty: 'No targets running right now',
       };
@@ -655,7 +656,7 @@ const CASH_IN_HAND = {
     return {
       value: r2(t.left),
       format: 'money',
-      hint: `Cash collected ${r2(t.cash).toLocaleString('en-IN')} · expenses from it ${r2(t.spent).toLocaleString('en-IN')}`,
+      hint: `Cash collected ${r2(t.cash).toLocaleString(currentLocale())} · expenses from it ${r2(t.spent).toLocaleString(currentLocale())}`,
       tone: t.left > 0 ? 'warning' : 'success',
       to: '/app/day-cashout',
     };
@@ -694,7 +695,7 @@ const TEAM_LIVE = {
     ]);
     const map = (list, key = '_id') => new Map(list.map((x) => [String(x[key]), x]));
     const [a, v, s, c] = [map(att, 'user'), map(visits), map(sales), map(cash)];
-    const time = (d) => new Intl.DateTimeFormat('en-IN', { timeZone: ctx.tz, hour: 'numeric', minute: '2-digit' }).format(new Date(d));
+    const time = (d) => new Intl.DateTimeFormat(currentLocale(), { timeZone: ctx.tz, hour: 'numeric', minute: '2-digit' }).format(new Date(d));
     const rows = reps
       .map((u) => {
         const k = String(u._id);
@@ -705,7 +706,7 @@ const TEAM_LIVE = {
         const sold = r2(s.get(k)?.v);
         return {
           title: u.name,
-          subtitle: `${status} · ${calls} call${calls === 1 ? '' : 's'}, ${productive} productive · collected ${r2(c.get(k)?.v).toLocaleString('en-IN')}`,
+          subtitle: `${status} · ${calls} call${calls === 1 ? '' : 's'}, ${productive} productive · collected ${r2(c.get(k)?.v).toLocaleString(currentLocale())}`,
           value: sold,
           format: 'money',
           tone: !day?.checkIn?.at ? 'destructive' : sold > 0 ? 'success' : 'warning',

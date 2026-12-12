@@ -527,7 +527,7 @@ function ProductForm({ mode, initial, onClose, onSaved }) {
           )}
         </section>
 
-        <FormSection title={`Pricing (per ${baseUnit || 'unit'})`} description={`In ${currency || 'INR'}`}>
+        <FormSection title={`Pricing (per ${baseUnit || 'unit'})`} description={currency ? `In ${currency}` : undefined}>
           <Field label="MRP" error={errors.mrp?.message}>
             <Input inputMode="decimal" {...register('mrp')} onInput={onlyNumber} error={!!errors.mrp} placeholder="0.00" />
           </Field>

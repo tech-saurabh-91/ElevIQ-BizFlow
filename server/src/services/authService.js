@@ -20,6 +20,7 @@ import PlatformUser from '../models/PlatformUser.js';
 import Company from '../models/Company.js';
 import Session from '../models/Session.js';
 import Setting from '../models/Setting.js';
+import { localeForCountry } from './locationService.js';
 import logger from '../utils/logger.js';
 
 const ACCESS_TOKEN_TTL_SEC = 15 * 60; // must match env.jwt.accessExpires default
@@ -306,6 +307,7 @@ export const loginCompany = async ({ identifier, password, companyCode, ip, user
       status: company.status,
       timezone: company.timezone,
       country: company.address?.country || '',
+      locale: await localeForCountry(company.address?.country),
       financialYearStartMonth: company.financialYearStartMonth,
     },
     user: {
@@ -433,6 +435,7 @@ export const refreshTokens = async ({ token, ip, userAgent, res }) => {
       status: company.status,
       timezone: company.timezone,
       country: company.address?.country || '',
+      locale: await localeForCountry(company.address?.country),
     },
     user: {
       id: String(user._id),

@@ -1,3 +1,4 @@
+import { CurrencyIcon } from '@/components/company/CurrencyIcon';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ErrorState } from '@/components/ui/empty-state';
@@ -12,7 +13,6 @@ import {
   Boxes,
   ClipboardList,
   HandCoins,
-  IndianRupee,
   Landmark,
   LayoutGrid,
   LineChart,
@@ -42,7 +42,7 @@ import { cn } from '@/utils/cn';
  * lists, under a greeting banner with quick actions.
  */
 
-const ICONS = { AlarmClock, AlertTriangle, Award, Boxes, ClipboardList, HandCoins, IndianRupee, Landmark, LineChart, MapPin, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
+const ICONS = { AlarmClock, AlertTriangle, Award, Boxes, ClipboardList, HandCoins, IndianRupee: CurrencyIcon, Landmark, LineChart, MapPin, Package, PackageX, PiggyBank, ReceiptText, ShieldCheck, Store, Target, TrendingUp, Truck, Users, Wallet };
 
 // Tile colours by tone: gradient, icon chip.
 const TONE = {
@@ -82,7 +82,7 @@ export default function RoleDashboard({ user, company, quickActions = [], setupS
   const { data: widgets = [], isLoading, isError, refetch } = useWidgets();
   // Failed to load (e.g. offline) is not the same as "no widgets for this role".
   const failed = isError && !widgets.length;
-  const money = (v) => formatMoney(v || 0, company?.currency || 'INR', undefined, { decimals: 0 });
+  const money = (v) => formatMoney(v || 0, company?.currency, undefined, { decimals: 0 });
   const kpis = widgets.filter((w) => w.type === 'kpi');
   const charts = widgets.filter((w) => w.type === 'chart');
   const lists = widgets.filter((w) => w.type === 'list');
@@ -366,7 +366,7 @@ export function ListCard({ w, money }) {
 const MY_DAY = ['my-beat', 'cash-in-hand'];
 export function MyDay({ company }) {
   const { data: widgets = [] } = useWidgets();
-  const money = (v) => formatMoney(v || 0, company?.currency || 'INR', undefined, { decimals: 0 });
+  const money = (v) => formatMoney(v || 0, company?.currency, undefined, { decimals: 0 });
   const beat = widgets.find((w) => w.key === 'my-beat');
   const cash = widgets.find((w) => w.key === 'cash-in-hand');
   if (!beat && !cash) return null;
@@ -385,7 +385,7 @@ export function MyDay({ company }) {
 /** Just the charts and lists (the salesman's home keeps its own day view on top). */
 export function WidgetBoard({ company }) {
   const { data: widgets = [] } = useWidgets();
-  const money = (v) => formatMoney(v || 0, company?.currency || 'INR', undefined, { decimals: 0 });
+  const money = (v) => formatMoney(v || 0, company?.currency, undefined, { decimals: 0 });
   const shown = widgets.filter((w) => w.type !== 'kpi' && !MY_DAY.includes(w.key));
   if (!shown.length) return null;
   return (

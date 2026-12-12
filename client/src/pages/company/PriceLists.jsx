@@ -218,7 +218,7 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
           )}
         </Field>
         <Field label="Currency" hint="Your company's currency.">
-          <Input value={(mode === 'create' ? company?.currency : initial?.currency || company?.currency) || 'INR'} readOnly disabled />
+          <Input value={(mode === 'create' ? company?.currency : initial?.currency || company?.currency) || ''} readOnly disabled />
         </Field>
         <Field label="Valid from" error={errors.validFrom?.message} hint="Today or a later date.">
           <Input type="date" min={keepFrom && keepFrom < today ? keepFrom : today} {...register('validFrom')} />
@@ -368,7 +368,7 @@ function PriceListForm({ mode, initial, onClose, onSaved }) {
 
 export default function PriceLists() {
   const { company } = useAuth();
-  const currency = company?.currency || 'INR';
+  const currency = company?.currency;
 
   const columns = [
     {

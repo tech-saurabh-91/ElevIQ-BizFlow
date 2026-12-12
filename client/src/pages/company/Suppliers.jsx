@@ -259,7 +259,7 @@ function SupplierForm({ mode, initial, onClose, onSaved }) {
         <Field label="Credit days" error={errors.creditDays?.message}>
           <Input type="number" min="0" max="365" {...register('creditDays')} placeholder="0" />
         </Field>
-        <Field label="Opening balance" error={errors.openingBalance?.message} hint={`Currency: ${company?.currency || 'INR'}`}>
+        <Field label="Opening balance" error={errors.openingBalance?.message} hint={`Currency: ${company?.currency}`}>
           <Input type="number" min="0" step="0.01" {...register('openingBalance')} placeholder="0.00" />
         </Field>
         <Field label="Categories" error={errors.categories?.message} hint="Comma separated">
@@ -334,7 +334,7 @@ export default function Suppliers() {
       className: 'text-right',
       render: (row) => (
         <div className="text-right">
-          <p className="font-medium">{formatMoney(row.outstanding, company?.currency || 'INR')}</p>
+          <p className="font-medium">{formatMoney(row.outstanding, company?.currency)}</p>
           <p className="text-xs text-muted-foreground">
             Terms {row.paymentTerms === 'IMMEDIATE' ? 'immediate' : String(row.paymentTerms || '').replace('NET_', 'net ')}
           </p>

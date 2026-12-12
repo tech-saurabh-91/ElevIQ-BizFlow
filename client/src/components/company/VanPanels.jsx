@@ -495,7 +495,7 @@ export function DayCloseDialog({ van, onClose }) {
                   label={hasDifference ? 'Notes (required: explain the difference)' : 'Notes'}
                   error={error?.errors?.find((e) => e.field === 'body.notes')?.message}
                 >
-                  <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. 2 packets damaged, ₹50 short" />
+                  <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="e.g. 2 packets damaged, 50 short" />
                 </Field>
                 <p className="text-xs text-muted-foreground">
                   Stock differences are booked into the van as count corrections. A closed day cannot be reopened.

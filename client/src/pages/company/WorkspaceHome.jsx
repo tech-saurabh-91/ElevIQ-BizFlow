@@ -85,7 +85,7 @@ export default function WorkspaceHome() {
   });
 
   const summary = data || {};
-  const money = (v) => formatMoney(v ?? 0, company?.currency || 'INR');
+  const money = (v) => formatMoney(v ?? 0, company?.currency);
   // A salesman's home is their own day: numbers are theirs, and every sale
   // starts from a shop check-in in Sales visit.
   const isSalesman = user?.role === 'SALESMAN';
@@ -214,7 +214,7 @@ export default function WorkspaceHome() {
         <StatCard
           icon={ShoppingCart}
           label={my('Sales today')}
-          value={formatMoney(summary.salesToday ?? 0, company?.currency || 'INR')}
+          value={formatMoney(summary.salesToday ?? 0, company?.currency)}
           hint={`${formatNumber(summary.ordersToday ?? 0)} orders booked`}
           loading={isLoading}
           unavailable={homeFailed && !data}
@@ -223,8 +223,8 @@ export default function WorkspaceHome() {
         <StatCard
           icon={FileText}
           label={my('Sales this month')}
-          value={formatMoney(summary.salesMtd ?? 0, company?.currency || 'INR')}
-          hint={`Invoiced: ${formatMoney(summary.invoicedMtd ?? 0, company?.currency || 'INR')}`}
+          value={formatMoney(summary.salesMtd ?? 0, company?.currency)}
+          hint={`Invoiced: ${formatMoney(summary.invoicedMtd ?? 0, company?.currency)}`}
           loading={isLoading}
           unavailable={homeFailed && !data}
           tone="success"
@@ -232,7 +232,7 @@ export default function WorkspaceHome() {
         <StatCard
           icon={Wallet}
           label={my('Collections (MTD)')}
-          value={formatMoney(summary.collectionsMtd ?? 0, company?.currency || 'INR')}
+          value={formatMoney(summary.collectionsMtd ?? 0, company?.currency)}
           hint={`${formatNumber(summary.paymentsMtd ?? 0)} receipts`}
           loading={isLoading}
           unavailable={homeFailed && !data}
@@ -241,7 +241,7 @@ export default function WorkspaceHome() {
         <StatCard
           icon={Users}
           label={my('Outstanding')}
-          value={formatMoney(summary.outstanding ?? 0, company?.currency || 'INR')}
+          value={formatMoney(summary.outstanding ?? 0, company?.currency)}
           hint={`${formatNumber(summary.overdueCount ?? 0)} overdue invoices`}
           loading={isLoading}
           unavailable={homeFailed && !data}
@@ -384,7 +384,7 @@ export default function WorkspaceHome() {
                     {/* Phones: amount over status, so a long status never widens the page. */}
                     <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
                       <span className="font-semibold">
-                        {formatMoney(o.total, company?.currency || 'INR')}
+                        {formatMoney(o.total, company?.currency)}
                       </span>
                       <StatusBadge status={o.status} />
                     </div>

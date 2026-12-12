@@ -9,6 +9,7 @@ import { UnauthorizedError } from '../../utils/errors.js';
 import { DEFAULT_PERMISSIONS } from '../../config/constants.js';
 import { audit, AUDIT_ACTIONS_LOCAL } from './_audit.js';
 import { workingYear } from '../../services/yearCloseService.js';
+import { localeForCountry } from '../../services/locationService.js';
 
 /** Role lists per permission as this user sees them (their role added or taken out by their own access). */
 const permissionsForUser = (req) => {
@@ -103,6 +104,7 @@ export const companyMe = asyncHandler(async (req, res) => {
             status: req.company.status,
             timezone: req.company.timezone,
             country: req.company.address?.country || '',
+            locale: await localeForCountry(req.company.address?.country),
             financialYearStartMonth: req.company.financialYearStartMonth,
             featureFlags: req.company.featureFlags,
             booksClosedThrough: req.company.booksClosedThrough || '',

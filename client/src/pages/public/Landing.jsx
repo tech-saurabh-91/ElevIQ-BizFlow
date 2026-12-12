@@ -11,7 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   History,
-  IndianRupee,
+  Banknote,
   KeyRound,
   Lock,
   LogIn,
@@ -95,7 +95,7 @@ const FLOW = [
   { icon: ShieldCheck, title: 'Approve', text: 'Above-limit orders wait for a manager' },
   { icon: FileText, title: 'Invoice', text: 'GST invoice in one click' },
   { icon: Truck, title: 'Dispatch', text: 'Stock leaves the godown or van' },
-  { icon: IndianRupee, title: 'Collect', text: 'Cash, UPI, cheque or bank' },
+  { icon: Banknote, title: 'Collect', text: 'Cash, UPI, cheque or bank' },
   { icon: BarChart3, title: 'Report', text: 'Sales, profit and GST update live' },
 ];
 

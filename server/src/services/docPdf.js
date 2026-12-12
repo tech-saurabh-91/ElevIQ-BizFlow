@@ -1,3 +1,4 @@
+import { numberText } from '../utils/localeFormat.js';
 import PDFDocument from 'pdfkit';
 import dayjs from 'dayjs';
 
@@ -30,8 +31,8 @@ const WIDTH = PAGE.right - PAGE.left;
 const GREY = '#555555';
 const LINE = '#333333';
 
-export const money2 = (n) =>
-  Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Amounts grouped the way the company's country reads them (1,571,403.00 / 15,71,403.00). */
+export const money2 = (n) => numberText(n, { decimals: 2 });
 
 /** Now as DD-MM-YYYY HH:mm in the company's time zone (servers run on UTC). */
 const printedAt = (timeZone) => {

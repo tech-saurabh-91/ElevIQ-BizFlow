@@ -172,7 +172,7 @@ export default function CreditNoteEditor() {
   // What issuing does to stock for the chosen reason (server-computed).
   const stockPlan = options?.stockPlans?.[reason] || null;
   const issueBlocked = Boolean(stockPlan?.blocked);
-  const currency = options?.settings?.currency || company?.currency || 'INR';
+  const currency = options?.settings?.currency || company?.currency;
   const money = (value) => formatMoney(value, currency);
 
   // Apply the invoice's creditable lines once the invoice is known.

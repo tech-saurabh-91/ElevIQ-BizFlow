@@ -317,7 +317,7 @@ export default function OrderEditor() {
     [pricedRows, productMap, options?.priceList, options?.settings, options?.customer]
   );
 
-  const money = (value) => formatMoney(value, options?.settings?.currency || company?.currency || 'INR');
+  const money = (value) => formatMoney(value, options?.settings?.currency || company?.currency);
 
   const credit = options?.customer;
   const creditLimit = Number(credit?.creditLimit || 0);

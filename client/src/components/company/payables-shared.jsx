@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CalendarClock, ReceiptIndianRupee, Wallet } from 'lucide-react';
+import { AlertTriangle, CalendarClock, ReceiptText, Wallet } from 'lucide-react';
 import api from '@/api/client';
 import { StatCard, STAT_GRID } from '@/components/company/stat-card';
 import { Field, Select } from '@/components/ui/input';
@@ -34,7 +34,7 @@ export function PayablesStats({ currency }) {
         tone={data.overdueBills ? 'destructive' : 'muted'}
         loading={isLoading} unavailable={failed}
       />
-      <StatCard label="Billed this month" value={money(data.billedThisMonth)} hint={`Input tax ${money(data.inputTaxThisMonth)}`} icon={ReceiptIndianRupee} tone="info" loading={isLoading} unavailable={failed} />
+      <StatCard label="Billed this month" value={money(data.billedThisMonth)} hint={`Input tax ${money(data.inputTaxThisMonth)}`} icon={ReceiptText} tone="info" loading={isLoading} unavailable={failed} />
       <StatCard label="Paid this month" value={money(data.paidThisMonth)} icon={CalendarClock} tone="success" loading={isLoading} unavailable={failed} />
     </div>
   );

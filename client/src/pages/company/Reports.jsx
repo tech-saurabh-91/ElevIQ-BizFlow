@@ -1,3 +1,4 @@
+import { CurrencyIcon } from '@/components/company/CurrencyIcon';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +13,6 @@ import {
   CalendarCheck,
   Download,
   Footprints,
-  IndianRupee,
   Package,
   Percent,
   Receipt,
@@ -184,7 +184,7 @@ function OverviewTab({ params, money }) {
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
-          icon={IndianRupee}
+          icon={CurrencyIcon}
           label="Sales invoiced"
           value={money(data.sales?.total)}
           hint={`${formatNumber(data.sales?.count || 0)} invoices`}
@@ -265,7 +265,7 @@ function SalesTab({ params, money }) {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <StatCard icon={IndianRupee} label="Invoiced" value={money(s.total)} hint="Excl. drafts & cancellations" tone="brand" />
+        <StatCard icon={CurrencyIcon} label="Invoiced" value={money(s.total)} hint="Excl. drafts & cancellations" tone="brand" />
         <StatCard icon={Receipt} label="Invoices" value={formatNumber(s.count)} hint={`Avg ${money(s.average)} each`} tone="info" />
         <StatCard icon={Banknote} label="Collected" value={money(s.collected)} hint={`${s.total > 0 ? Math.round((s.collected / s.total) * 100) : 0}% of invoiced`} tone="success" />
         <StatCard icon={Wallet} label="Outstanding" value={money(s.outstanding)} hint={`Tax ${money(s.tax)} · Disc ${money(s.discount)}`} tone={s.outstanding > 0 ? 'warning' : 'muted'} />
@@ -388,7 +388,7 @@ function CollectionsTab({ params, money }) {
         <StatCard icon={Banknote} label="Received" value={money(s.total)} hint={`${formatNumber(s.count)} payments`} tone="success" />
         <StatCard icon={Receipt} label="Applied to invoices" value={money(s.applied)} hint="Settled against dues" tone="brand" />
         <StatCard icon={Wallet} label="Advance / on-account" value={money(s.advance)} hint="Unallocated balance" tone="info" />
-        <StatCard icon={IndianRupee} label="Average payment" value={money(s.average)} hint="Per transaction" tone="muted" />
+        <StatCard icon={CurrencyIcon} label="Average payment" value={money(s.average)} hint="Per transaction" tone="muted" />
       </div>
 
       <ChartCard title="Collections over time" hint={`${GRANULARITY_LABEL[params.granularity] || 'Daily'} buckets`}>
@@ -425,7 +425,7 @@ function InventoryTab({ params, money }) {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
-        <StatCard icon={IndianRupee} label="Stock value" value={money(s.stockValue)} hint={`${formatNumber(s.lines)} stock lines`} tone="brand" />
+        <StatCard icon={CurrencyIcon} label="Stock value" value={money(s.stockValue)} hint={`${formatNumber(s.lines)} stock lines`} tone="brand" />
         <StatCard icon={Boxes} label="Units on hand" value={formatNumber(s.qty)} hint={`${formatNumber(s.reserved)} reserved · ${formatNumber(s.available)} available`} tone="info" />
         <StatCard icon={AlertTriangle} label="Low stock" value={formatNumber(s.lowStockCount)} hint="At or below reorder level" tone={s.lowStockCount > 0 ? 'destructive' : 'muted'} />
         <StatCard icon={Package} label="Warehouses" value={formatNumber(s.warehouseCount)} hint="Holding stock" tone="muted" />
@@ -649,7 +649,7 @@ export default function Reports() {
     setParams(next, { replace: true });
   };
 
-  const currency = company?.currency || 'INR';
+  const currency = company?.currency;
   const money = useMemo(
     () => (value) => formatMoney(value, currency),
     [currency]

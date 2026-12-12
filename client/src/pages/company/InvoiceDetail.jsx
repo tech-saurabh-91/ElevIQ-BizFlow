@@ -104,7 +104,7 @@ export default function InvoiceDetail() {
   });
 
   const money = useMemo(
-    () => (value) => formatMoney(value, company?.currency || 'INR'),
+    () => (value) => formatMoney(value, company?.currency),
     [company?.currency]
   );
 

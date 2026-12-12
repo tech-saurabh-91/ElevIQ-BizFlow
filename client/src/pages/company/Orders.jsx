@@ -164,7 +164,7 @@ export default function Orders() {
     else setParam({ sort: key, order: 'asc', page: 1 });
   };
 
-  const money = (value) => formatMoney(value, company?.currency || 'INR');
+  const money = (value) => formatMoney(value, company?.currency);
 
   const columns = [
     {

@@ -142,7 +142,7 @@ export default function CreditNotes() {
 
   const rows = data?.data || [];
   const meta = data?.meta || {};
-  const money = (value) => formatMoney(value, company?.currency || 'INR');
+  const money = (value) => formatMoney(value, company?.currency);
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['company', 'credit-notes'] });

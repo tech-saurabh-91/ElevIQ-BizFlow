@@ -178,6 +178,28 @@ export const getCountry = async (code) => {
  * Does not trigger seeding: on an unseeded database it returns null and
  * callers simply skip country-specific validation.
  */
+/**
+ * Number / currency locale for a company's country: en-KE groups 1,571,403 and
+ * prints Ksh, en-IN groups 15,71,403 and prints ₹. 'en' when the country is
+ * unknown. Cached: the country master rarely changes.
+ */
+const localeCache = new Map();
+export const localeForCountry = async (nameOrCode) => {
+  const key = String(nameOrCode || '').trim().toLowerCase();
+  if (!key) return 'en';
+  if (localeCache.has(key)) return localeCache.get(key);
+  const country = await findCountry(nameOrCode);
+  const tag = country?.code ? `en-${country.code}` : 'en';
+  let locale = 'en';
+  try {
+    locale = Intl.NumberFormat.supportedLocalesOf([tag]).length ? tag : 'en';
+  } catch {
+    locale = 'en';
+  }
+  localeCache.set(key, locale);
+  return locale;
+};
+
 export const findCountry = async (nameOrCode) => {
   if (!nameOrCode) return null;
   const value = String(nameOrCode).trim();

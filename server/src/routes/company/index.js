@@ -43,6 +43,8 @@ import { tenant } from '../../middlewares/tenant.js';
 import { hideCostsUnlessAllowed } from '../../middlewares/costVisibility.js';
 import { requireModule } from '../../middlewares/modules.js';
 import { requireFieldDay, requireVisitForSale } from '../../services/fieldDayService.js';
+import { localeForCountry } from '../../services/locationService.js';
+import { getContext } from '../../middlewares/tenantContext.js';
 
 /**
  * Company workspace API root: /api/v1/*
@@ -56,6 +58,18 @@ router.use('/auth', companyAuthRoutes);
 
 // Everything else requires an authenticated company session + tenant scope
 router.use(authenticate, requireCompanyScope, tenant, hideCostsUnlessAllowed);
+
+// Numbers the server writes (dashboard hints, PDFs) follow the company's country.
+router.use(async (req, res, next) => {
+  try {
+    req.locale = await localeForCountry(req.company?.address?.country);
+    const ctx = getContext();
+    if (ctx) ctx.locale = req.locale;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // A first / admin-set password is known to someone else: until the user picks
 // their own (POST /api/auth/change-password), nothing can be changed.

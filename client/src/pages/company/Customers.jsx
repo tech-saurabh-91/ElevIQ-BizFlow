@@ -474,7 +474,7 @@ function CustomerForm({ mode, initial, onClose, onSaved }) {
               placeholder="0"
             />
           </Field>
-          <Field label="Credit limit" error={errors.creditLimit?.message} hint={`In ${company?.currency || 'INR'}; 0 = no limit`}>
+          <Field label="Credit limit" error={errors.creditLimit?.message} hint={`In ${company?.currency}; 0 = no limit`}>
             <Input inputMode="decimal" {...register('creditLimit')} onInput={onlyAmount} placeholder="0.00" />
           </Field>
           <Field
