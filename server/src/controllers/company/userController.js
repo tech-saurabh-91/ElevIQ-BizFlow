@@ -204,15 +204,18 @@ export const get = asyncHandler(async (req, res) => {
   return success(res, { data: listRow(req)(doc) });
 });
 
-export const create = asyncHandler(async (req, res) => {
+/**
+ * The plan's "max users" counts active users only, so deactivating someone
+ * frees a seat for a new user (and turning them back on needs a free seat).
+ */
+const assertUserSeat = async (req) => {
   const limit = req.company?.limits?.maxUsers || req.company?.userLimit;
-  const current = await User.countDocuments({});
-  await assertLimit(
-    req,
-    current,
-    limit,
-    `User limit reached (${limit}). Upgrade your plan or deactivate a user.`
-  );
+  const active = await User.countDocuments({ isActive: true });
+  await assertLimit(req, active, limit, `User limit reached (${limit} active users). Upgrade your plan or deactivate a user.`);
+};
+
+export const create = asyncHandler(async (req, res) => {
+  if (req.body?.isActive !== false) await assertUserSeat(req);
 
   assertNoEscalation(req, null, req.body);
   const payload = await validateRefs(req.body);
@@ -263,6 +266,7 @@ export const update = asyncHandler(async (req, res) => {
   }
 
   await assertAdminGuard(doc, payload);
+  if (payload.isActive === true && doc.isActive === false) await assertUserSeat(req);
 
   if (payload.reportingManager && String(payload.reportingManager) === String(doc._id)) {
     throw new BadRequestError('A user cannot report to themselves', 'INVALID_REFERENCE');

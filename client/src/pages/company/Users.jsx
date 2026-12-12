@@ -459,8 +459,8 @@ export default function Users() {
       <StatCard label="Active" value={stats.active ?? '—'} icon={UserRoundCheck} tone="bg-success/12 text-success" />
       <StatCard label="Inactive" value={stats.inactive ?? '—'} icon={UserRoundX} tone="bg-muted text-muted-foreground" />
       <StatCard
-        label="Plan limit"
-        value={stats.limit ? `${stats.total ?? 0} / ${stats.limit}` : 'Unlimited'}
+        label="Active / plan limit"
+        value={stats.limit ? `${stats.active ?? 0} / ${stats.limit}` : 'Unlimited'}
         icon={UserCog}
         tone="bg-warning/15 text-warning"
       />

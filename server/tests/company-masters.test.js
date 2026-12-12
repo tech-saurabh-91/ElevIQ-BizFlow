@@ -789,9 +789,9 @@ describe('Phase 3 - Users & teams', () => {
     expect(demote.body.code).toBe('SELF_ACTION');
   });
 
-  test('enforces the plan user limit', async () => {
+  test('enforces the plan user limit on active users', async () => {
     const stats = await request.get('/api/v1/users/stats').set(as(state.adminToken));
-    const current = stats.body.data.total;
+    const current = stats.body.data.active;
     await Company.updateOne(
       { _id: state.companyId },
       { $set: { 'limits.maxUsers': current + 1, userLimit: current + 1 } }
@@ -809,6 +809,20 @@ describe('Phase 3 - Users & teams', () => {
       .send({ name: 'Over User', email: 'over.user@phase3.test', role: 'WAREHOUSE', password: 'Over#User123' });
     expect(over.status).toBe(403);
     expect(over.body.code).toBe('PLAN_LIMIT_REACHED');
+
+    // Deactivating a user frees the seat...
+    const off = await request.patch(`/api/v1/users/${inside.body.data.id}`).set(as(state.adminToken)).send({ isActive: false });
+    expect(off.status).toBe(200);
+    const freed = await request
+      .post('/api/v1/users')
+      .set(as(state.adminToken))
+      .send({ name: 'Over User', email: 'over.user@phase3.test', role: 'WAREHOUSE', password: 'Over#User123' });
+    expect(freed.status).toBe(201);
+
+    // ...and turning the old one back on needs a free seat again.
+    const back = await request.patch(`/api/v1/users/${inside.body.data.id}`).set(as(state.adminToken)).send({ isActive: true });
+    expect(back.status).toBe(403);
+    expect(back.body.code).toBe('PLAN_LIMIT_REACHED');
 
     await Company.updateOne(
       { _id: state.companyId },

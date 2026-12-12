@@ -1097,3 +1097,36 @@ describe('Phase 5 - stats, export and print', () => {
     expect(res.body.data.every((inv) => inv.status === 'OVERDUE')).toBe(true);
   });
 });
+
+describe('Plan limit - invoices per month', () => {
+  const setLimit = (n) =>
+    Company.updateOne({ _id: state.companyId }, { $set: { 'limits.maxInvoicesPerMonth': n } }).skipTenant();
+
+  test('stops issuing once the month has used the plan limit; drafts do not count', async () => {
+    const issued = await Invoice.countDocuments({ companyId: state.companyId, issuedAt: { $gte: new Date(Date.now() - 32 * 864e5) } }).skipTenant();
+    await setLimit(Math.max(issued, 1));
+
+    // A draft can still be made and edited.
+    const draft = await createInvoice({ customerId: state.customerId, items: [item('ALPHA', 1)] });
+    expect(draft.status).toBe(201);
+    expect(draft.body.data.status).toBe('DRAFT');
+
+    // Issuing it would go over the limit.
+    const issue = await request.post(`/api/v1/invoices/${draft.body.data.id}/issue`).set(as(state.adminToken)).send({});
+    expect(issue.status).toBe(403);
+    expect(issue.body.code).toBe('PLAN_LIMIT_REACHED');
+    expect(issue.body.message).toMatch(/Monthly invoice limit reached/);
+
+    // Save & issue is refused before a stray draft is saved.
+    const draftsBefore = await Invoice.countDocuments({ companyId: state.companyId, status: 'DRAFT' }).skipTenant();
+    const direct = await createInvoice({ customerId: state.customerId, items: [item('ALPHA', 1)], issue: true });
+    expect(direct.status).toBe(403);
+    expect(await Invoice.countDocuments({ companyId: state.companyId, status: 'DRAFT' }).skipTenant()).toBe(draftsBefore);
+
+    // With room again the same draft issues.
+    await setLimit(10000);
+    const ok = await request.post(`/api/v1/invoices/${draft.body.data.id}/issue`).set(as(state.adminToken)).send({});
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.status).toBe('ISSUED');
+  });
+});

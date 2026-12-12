@@ -24,7 +24,7 @@ import { listDocuments, searchRegex } from '../../utils/query.js';
 import { audit } from '../../middlewares/audit.js';
 import { AUDIT_ACTIONS, COMPANY_ROLES, INVOICE_STATUS, INVOICE_STATUS_LIST, MOVEMENT_TYPES } from '../../config/constants.js';
 import { AppError, BadRequestError, ConflictError, ErrorCodes } from '../../utils/errors.js';
-import { toPlain, loadDoc, assertRef, refOrNull, dateOrNull, scopeIds } from './_helpers.js';
+import { toPlain, loadDoc, assertRef, refOrNull, dateOrNull, scopeIds, assertLimit } from './_helpers.js';
 import {
   nextInvoiceNumber,
   dueDateFor,
@@ -356,11 +356,30 @@ const vanDeliveredAll = async (order) => {
 };
 
 /** Issue a draft invoice: balance, customer outstanding and order progress. */
+/**
+ * The plan's "invoices / month": issued invoices counted from the 1st of this
+ * month in the company's time zone. Drafts do not count; a cancelled invoice
+ * still does (it was issued and used a number).
+ */
+const assertMonthlyInvoiceLimit = async (req) => {
+  const limit = Number(req.company?.limits?.maxInvoicesPerMonth || 0);
+  if (!(limit > 0)) return;
+  const { monthStart } = companyToday(tzOf(req));
+  const issued = await Invoice.countDocuments({ issuedAt: { $gte: monthStart } });
+  await assertLimit(
+    req,
+    issued,
+    limit,
+    `Monthly invoice limit reached (${limit} this month). Upgrade your plan, or issue it from the 1st of next month.`
+  );
+};
+
 const issueInvoice = async (req, invoice, note = '') => {
   if (invoice.status !== INVOICE_STATUS.DRAFT) {
     throw new ConflictError('Only draft invoices can be issued', 'INVOICE_NOT_DRAFT');
   }
 
+  await assertMonthlyInvoiceLimit(req);
   await assertDraftQuantities(invoice);
 
   recalcInvoiceBalance(invoice);
@@ -685,6 +704,9 @@ export const create = asyncHandler(async (req, res) => {
     sellerState: sellerStateOf(settings, req.company),
     buyerState: snapshot.placeOfSupply,
   });
+
+  // Save & issue: refuse before a draft is left behind.
+  if (payload.issue) await assertMonthlyInvoiceLimit(req);
 
   const invoice = new Invoice({
     ...snapshot,
