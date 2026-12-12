@@ -47,7 +47,7 @@ const dateInput = (v) => (v ? new Date(new Date(v).getTime() - new Date(v).getTi
 const isDue = (lead) => lead.followUpAt && !['WON', 'LOST'].includes(lead.status) && dateInput(lead.followUpAt) <= today();
 
 const whatsapp = (lead) =>
-  `https://wa.me/91${lead.mobile}?text=${encodeURIComponent(`Hello ${lead.name}, this is ElevIQ Technologies about your ElevIQ BizFlow demo request.`)}`;
+  `https://wa.me/${(lead.countryCode || '+91').replace(/\D/g, '')}${lead.mobile}?text=${encodeURIComponent(`Hello ${lead.name}, this is ElevIQ Technologies about your ElevIQ BizFlow demo request.`)}`;
 
 function StatusBadge({ status }) {
   const s = LEAD_STATUS[status] || { label: status, tone: 'outline' };
@@ -208,7 +208,7 @@ export default function DemoRequests() {
                   </span>
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                     <span className="inline-flex items-center gap-1">
-                      <Phone className="h-3.5 w-3.5" /> {lead.mobile}
+                      <Phone className="h-3.5 w-3.5" /> {lead.countryCode || '+91'} {lead.mobile}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <MapPin className="h-3.5 w-3.5" /> {lead.city}
@@ -317,9 +317,9 @@ function LeadDialog({ id, readOnly, onClose }) {
         ) : (
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
-              <a href={`tel:+91${lead.mobile}`}>
+              <a href={`tel:${lead.countryCode || '+91'}${lead.mobile}`}>
                 <Button size="sm">
-                  <Phone className="mr-2 h-4 w-4" /> Call {lead.mobile}
+                  <Phone className="mr-2 h-4 w-4" /> Call {lead.countryCode || '+91'} {lead.mobile}
                 </Button>
               </a>
               <a href={whatsapp(lead)} target="_blank" rel="noopener noreferrer">
@@ -339,7 +339,7 @@ function LeadDialog({ id, readOnly, onClose }) {
             <dl className="grid gap-x-6 gap-y-3 rounded-xl border bg-muted/30 p-4 text-sm sm:grid-cols-2">
               {[
                 ['Contact person', lead.name],
-                ['Mobile', lead.mobile],
+                ['Mobile', `${lead.countryCode || '+91'} ${lead.mobile}`],
                 ['City', lead.city],
                 ['Email', lead.email || '—'],
                 ['Type of business', lead.businessType || '—'],

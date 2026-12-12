@@ -217,10 +217,10 @@ export default function CompanyCreate() {
     const fill = {
       businessName: lead.business,
       city: lead.city,
-      phone: lead.mobile ? `+91${lead.mobile}` : '',
+      phone: lead.mobile ? `${lead.countryCode || '+91'}${lead.mobile}` : '',
       email: lead.email,
       adminName: lead.name,
-      adminPhone: lead.mobile ? `+91${lead.mobile}` : '',
+      adminPhone: lead.mobile ? `${lead.countryCode || '+91'}${lead.mobile}` : '',
       adminEmail: lead.email,
     };
     Object.entries(fill).forEach(([k, v]) => {

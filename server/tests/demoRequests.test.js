@@ -69,6 +69,46 @@ describe('Public demo request form', () => {
     expect(all[0]).toMatchObject({ city: 'Bhopal', repeatCount: 1 });
   });
 
+  test('checks the mobile by the country code picked, and saves the code', async () => {
+    const DemoRequest = (await import('../src/models/DemoRequest.js')).default;
+
+    // Kenya: 9 digits after +254; a leading 0 or the code typed again is fine.
+    for (const mobile of ['0712 345 678', '+254 712345678', '712345678']) {
+      const res = await request.post('/api/public/demo-requests').send(lead({ countryCode: '+254', mobile, city: 'Nairobi' }));
+      expect(res.status).toBe(201);
+    }
+    const kenyan = await DemoRequest.find({ mobile: '712345678' }).lean();
+    expect(kenyan).toHaveLength(1);
+    expect(kenyan[0]).toMatchObject({ countryCode: '+254', city: 'Nairobi', repeatCount: 2 });
+
+    // An Indian 10-digit number is not a Kenyan one, and the other way round.
+    const wrongKe = await request.post('/api/public/demo-requests').send(lead({ countryCode: '+254', mobile: '9876543211' }));
+    expect(wrongKe.status).toBe(422);
+    expect(wrongKe.body.errors[0]).toMatchObject({ field: 'mobile', message: expect.stringContaining('Kenya') });
+    const wrongIn = await request.post('/api/public/demo-requests').send(lead({ countryCode: '+91', mobile: '+254 9876543211' }));
+    expect(wrongIn.status).toBe(422);
+
+    // A code we do not list is refused on the mobile field.
+    const unknown = await request.post('/api/public/demo-requests').send(lead({ countryCode: '+999', mobile: '712345678' }));
+    expect(unknown.status).toBe(422);
+    expect(unknown.body.errors.map((e) => e.field)).toContain('mobile');
+    await DemoRequest.deleteMany({ mobile: '712345678' });
+  });
+
+  test('a lead saved before the country picker still matches an Indian repeat', async () => {
+    const DemoRequest = (await import('../src/models/DemoRequest.js')).default;
+    await DemoRequest.collection.insertOne({
+      name: 'Old Lead', business: 'Old Traders', mobile: '9811122233', city: 'Delhi',
+      status: 'NEW', repeatCount: 0, isDeleted: false, lastSubmittedAt: new Date(), createdAt: new Date(),
+    });
+    const res = await request.post('/api/public/demo-requests').send(lead({ mobile: '98111 22233' }));
+    expect(res.status).toBe(201);
+    const all = await DemoRequest.find({ mobile: '9811122233' }).lean();
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ repeatCount: 1, countryCode: '+91' });
+    await DemoRequest.deleteMany({ mobile: '9811122233' });
+  });
+
   test('a filled honeypot field is accepted silently but not saved', async () => {
     const res = await request.post('/api/public/demo-requests').send(lead({ mobile: '9123456780', website: 'http://spam' }));
     expect(res.status).toBe(201);

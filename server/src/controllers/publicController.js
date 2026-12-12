@@ -17,7 +17,7 @@ const alertEmail = (lead, repeat) => {
     '',
     `Name: ${lead.name}`,
     `Business: ${lead.business}`,
-    `Mobile: ${lead.mobile}`,
+    `Mobile: ${lead.countryCode || '+91'} ${lead.mobile}`,
     `City: ${lead.city}`,
     lead.email ? `Email: ${lead.email}` : null,
     lead.businessType ? `Business type: ${lead.businessType}` : null,
@@ -47,12 +47,14 @@ export const createDemoRequest = asyncHandler(async (req, res) => {
     return created(res, { message: 'Thank you! We will be in touch shortly.', data: { received: true } });
   }
 
-  const mobile = body.mobile;
+  const { mobile, countryCode } = body;
   const now = new Date();
 
   const lead = await withoutTenant(async () => {
     const open = await DemoRequest.findOne({
       mobile,
+      // Leads saved before the country picker have no code: they are Indian.
+      countryCode: countryCode === '+91' ? { $in: ['+91', null] } : countryCode,
       isDeleted: { $ne: true },
       status: { $nin: ['WON', 'LOST'] },
       lastSubmittedAt: { $gte: new Date(now.getTime() - REPEAT_WINDOW_MS) },
@@ -61,6 +63,7 @@ export const createDemoRequest = asyncHandler(async (req, res) => {
       Object.assign(open, {
         name: body.name,
         business: body.business,
+        countryCode,
         city: body.city,
         email: body.email || open.email,
         businessType: body.businessType || open.businessType,

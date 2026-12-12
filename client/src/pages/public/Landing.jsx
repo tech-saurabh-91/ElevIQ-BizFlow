@@ -39,6 +39,7 @@ import {
 import { LogoMark } from '@/components/brand/Logo';
 import { cn } from '@/utils/cn';
 import api, { toFieldErrors } from '@/api/client';
+import { PHONE_COUNTRIES, DEFAULT_PHONE_CODE, findPhoneCountry, mobileError, nationalDigits } from '@/lib/phoneCountries';
 
 /**
  * Public home page (/), shown to signed-out visitors. Everything on it is
@@ -641,19 +642,48 @@ function Faq() {
 const BUSINESS_TYPES = ['Distributor', 'Wholesaler', 'Stockist / C&F', 'Manufacturer', 'Other'];
 const TEAM_SIZES = ['No salesmen yet', '1–5 salesmen', '6–20 salesmen', '20+ salesmen'];
 
+/** Country code to start the demo form with, guessed from the visitor's time zone. */
+const TZ_PHONE_CODE = {
+  'Asia/Kolkata': '+91', 'Asia/Calcutta': '+91', 'Africa/Nairobi': '+254', 'Africa/Dar_es_Salaam': '+255',
+  'Africa/Kampala': '+256', 'Africa/Kigali': '+250', 'Africa/Addis_Ababa': '+251', 'Africa/Lagos': '+234',
+  'Africa/Accra': '+233', 'Africa/Johannesburg': '+27', 'Asia/Dubai': '+971', 'Asia/Riyadh': '+966',
+  'Asia/Muscat': '+968', 'Asia/Qatar': '+974', 'Asia/Kathmandu': '+977', 'Asia/Katmandu': '+977',
+  'Asia/Dhaka': '+880', 'Asia/Colombo': '+94', 'Europe/London': '+44',
+};
+const guessPhoneCode = () => {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (TZ_PHONE_CODE[tz]) return TZ_PHONE_CODE[tz];
+    if (tz.startsWith('America/')) return '+1';
+  } catch {
+    /* no Intl time zone: use the default */
+  }
+  return DEFAULT_PHONE_CODE;
+};
+
+const DEMO_FIELDS = ['name', 'business', 'mobile', 'city', 'email'];
+
 function DemoForm() {
-  const [form, setForm] = useState({ name: '', business: '', mobile: '', city: '', email: '', type: '', team: '', website: '' });
+  const [form, setForm] = useState(() => ({ name: '', business: '', countryCode: guessPhoneCode(), mobile: '', city: '', email: '', type: '', team: '', website: '' }));
   const [errors, setErrors] = useState({});
   // idle | sending | saved | failed
   const [state, setState] = useState('idle');
-  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k) => (e) => {
+    const value = e.target.value;
+    setForm((f) => ({ ...f, [k]: value }));
+    // A corrected field drops its old message straight away.
+    const key = k === 'countryCode' ? 'mobile' : k;
+    setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
+  };
+  const country = findPhoneCountry(form.countryCode);
+  const fullMobile = `${form.countryCode} ${nationalDigits(form.mobile, form.countryCode)}`;
 
   const whatsappLink = () => {
     const lines = [
       'Hello ElevIQ team, I would like a demo of ElevIQ BizFlow.',
       `Name: ${form.name.trim()}`,
       `Business: ${form.business.trim()}`,
-      `Mobile: ${form.mobile.trim()}`,
+      `Mobile: ${fullMobile}`,
       `City: ${form.city.trim()}`,
       form.type && `Business type: ${form.type}`,
       form.team && `Team: ${form.team}`,
@@ -670,7 +700,8 @@ function DemoForm() {
     const next = {};
     if (form.name.trim().length < 2) next.name = 'Please enter your name';
     if (form.business.trim().length < 2) next.business = 'Please enter your business name';
-    if (!/^[6-9]\d{9}$/.test(form.mobile.replace(/\D/g, '').slice(-10))) next.mobile = 'Enter a 10-digit mobile number';
+    const mobileMsg = mobileError(form.mobile, form.countryCode);
+    if (mobileMsg) next.mobile = mobileMsg;
     if (form.city.trim().length < 2) next.city = 'Please enter your city';
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid email';
     setErrors(next);
@@ -681,6 +712,7 @@ function DemoForm() {
       await api.post('/public/demo-requests', {
         name: form.name.trim(),
         business: form.business.trim(),
+        countryCode: form.countryCode,
         mobile: form.mobile.trim(),
         city: form.city.trim(),
         email: form.email.trim(),
@@ -692,7 +724,8 @@ function DemoForm() {
       reveal();
     } catch (err) {
       const fieldErrors = err?.response?.status === 422 ? toFieldErrors(err.response.data?.errors || []) : null;
-      if (fieldErrors && Object.keys(fieldErrors).length) {
+      // Only stay on the form when the message can be shown next to a field.
+      if (fieldErrors && DEMO_FIELDS.some((k) => fieldErrors[k])) {
         setErrors(fieldErrors);
         setState('idle');
       } else {
@@ -741,7 +774,7 @@ function DemoForm() {
                     <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
                     <h3 className="mt-4 text-xl font-bold">Thank you, {form.name.trim().split(' ')[0]}!</h3>
                     <p className="mx-auto mt-2 max-w-sm text-sm text-slate-600">
-                      We have your request and will call you on {form.mobile.trim()} within one working day to fix a time.
+                      We have your request and will call you on {fullMobile} within one working day to fix a time.
                     </p>
                   </>
                 ) : (
@@ -766,9 +799,11 @@ function DemoForm() {
                 >
                   <MessageCircle className="h-4 w-4" /> {state === 'failed' ? 'Send on WhatsApp' : 'Chat with us on WhatsApp now'}
                 </a>
-                <button type="button" onClick={() => setState('idle')} className="mt-4 block w-full text-sm font-semibold text-brand-600 hover:text-brand-700">
-                  {state === 'failed' ? 'Try again' : 'Edit details'}
-                </button>
+                {state === 'failed' && (
+                  <button type="button" onClick={() => setState('idle')} className="mt-4 block w-full text-sm font-semibold text-brand-600 hover:text-brand-700">
+                    Try again
+                  </button>
+                )}
               </div>
             ) : (
               <>
@@ -787,7 +822,29 @@ function DemoForm() {
                   </label>
                   <label className="block">
                     <span className={label}>Mobile number *</span>
-                    <input className={field} value={form.mobile} onChange={set('mobile')} inputMode="tel" autoComplete="tel" placeholder="10-digit mobile" />
+                    <div className="flex gap-2">
+                      <select
+                        className={cn(field, 'w-[6.5rem] shrink-0 px-2.5')}
+                        value={form.countryCode}
+                        onChange={set('countryCode')}
+                        aria-label="Country code"
+                        autoComplete="tel-country-code"
+                      >
+                        {PHONE_COUNTRIES.map((c) => (
+                          <option key={c.iso} value={c.code}>
+                            {c.iso} {c.code}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        className={field}
+                        value={form.mobile}
+                        onChange={set('mobile')}
+                        inputMode="tel"
+                        autoComplete="tel-national"
+                        placeholder={country ? `${country.digits}-digit mobile` : 'Mobile number'}
+                      />
+                    </div>
                     {err('mobile')}
                   </label>
                   <label className="block">

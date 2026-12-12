@@ -27,6 +27,9 @@ const demoRequestSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 120 },
     business: { type: String, required: true, trim: true, maxlength: 160 },
+    /** Country dialling code picked on the form, e.g. +91 or +254. */
+    countryCode: { type: String, default: '+91', trim: true, maxlength: 6 },
+    /** National number, without the country code or a leading 0. */
     mobile: { type: String, required: true, trim: true, maxlength: 20, index: true },
     city: { type: String, required: true, trim: true, maxlength: 80 },
     email: { type: String, default: '', trim: true, lowercase: true, maxlength: 160 },
