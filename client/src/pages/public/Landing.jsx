@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  BarChart3,
   Bell,
   Building2,
   CheckCircle2,
   ChevronDown,
   ClipboardList,
   FileSpreadsheet,
-  FileText,
+  Globe,
   History,
-  Banknote,
   KeyRound,
   Lock,
   LogIn,
@@ -19,43 +17,36 @@ import {
   MapPin,
   Menu,
   MessageCircle,
-  PackageCheck,
   Phone,
   Receipt,
   Route,
-  ShieldCheck,
   ShoppingCart,
   Smartphone,
   Sparkles,
-  Tags,
-  Target,
-  Truck,
-  Undo2,
-  Users,
-  Wallet,
-  Warehouse,
   X,
 } from 'lucide-react';
 import { LogoMark } from '@/components/brand/Logo';
 import { cn } from '@/utils/cn';
 import api, { toFieldErrors } from '@/api/client';
 import { PHONE_COUNTRIES, DEFAULT_PHONE_CODE, findPhoneCountry, mobileError, nationalDigits } from '@/lib/phoneCountries';
+import { REGIONS, detectRegion, landingContent, saveRegion } from './landingContent';
 
 /**
  * Public home page (/), shown to signed-out visitors. Everything on it is
  * true of the product today: the pictures are real screens of the app
  * (demo company data) and there are no invented customer numbers or quotes.
+ * Wording and pictures follow the visitor's region: see landingContent.js.
  */
 
 const CONTACT = {
-  phone: '+91 96546 63440',
-  phoneHref: 'tel:+919654663440',
-  whatsapp: '919654663440',
+  phones: [
+    { region: 'IN', country: 'India', text: '+91 87968 47673', href: 'tel:+918796847673' },
+    { region: 'KE', country: 'Kenya', text: '+254 100 273402', href: 'tel:+254100273402' },
+  ],
+  whatsapp: '918796847673',
   email: 'contact@eleviqtechnologies.com',
   company: 'ElevIQ Technologies',
 };
-
-const IMG = (name) => `/landing/${name}.webp`;
 
 const NAV = [
   { href: '#modules', label: 'Features' },
@@ -63,54 +54,6 @@ const NAV = [
   { href: '#how', label: 'How it works' },
   { href: '#mobile', label: 'Mobile' },
   { href: '#faq', label: 'FAQ' },
-];
-
-const MODULES = [
-  { icon: ShoppingCart, title: 'Order booking', text: 'Salesmen book orders at the shop with the right price list, scheme and GST filled in. Big orders go for approval.' },
-  { icon: FileText, title: 'GST invoicing', text: 'Turn an order into a GST invoice in one click. Print, share or email it as a PDF with your logo.' },
-  { icon: Wallet, title: 'Payments & collections', text: 'Record cash, UPI, cheque or bank receipts against invoices. See who owes what, and since when.' },
-  { icon: Undo2, title: 'Credit notes & returns', text: 'Sales returns and rate differences as credit notes, with stock and customer balance updated.' },
-  { icon: Warehouse, title: 'Stock & godowns', text: 'Live stock in every godown, transfers, adjustments and low-stock alerts. Batches and expiry where you need them.' },
-  { icon: Truck, title: 'Van sales', text: 'Load stock on a van, sell from it on the route and settle cash at the end of the day.' },
-  { icon: PackageCheck, title: 'Purchase', text: 'Purchase orders, goods receipts, supplier bills, returns and payments, all linked together.' },
-  { icon: Tags, title: 'Price lists & schemes', text: 'Different rates per customer group, quantity slabs, free goods and discount limits per role.' },
-  { icon: MapPin, title: 'Field force', text: 'GPS attendance, beat plans, shop visits with check-in, and expenses from the salesman’s phone.' },
-  { icon: Target, title: 'Targets', text: 'Set sales and collection targets per salesman and track progress through the month.' },
-  { icon: BarChart3, title: 'Reports', text: 'Sales register, GST summary, gross profit, receivable ageing, stock and field reports. Export to Excel.' },
-  { icon: Users, title: 'Users & roles', text: 'Owner, manager, salesman, accountant and warehouse roles, each seeing only what they should.' },
-];
-
-const TOUR = [
-  { key: 'dashboard', label: 'Dashboard', img: '01-dashboard', title: 'Your whole business on one screen', text: 'Sales, profit, collections, money owed both ways, stock value, orders waiting for approval or dispatch, and who is out in the field today.' },
-  { key: 'orders', label: 'Orders', img: '05-order-new', title: 'Book an order in under a minute', text: 'Pick the customer and products; rates, schemes, discounts and GST are applied for you. The order reserves stock as soon as it is confirmed.' },
-  { key: 'invoice', label: 'Invoices', img: '07-invoice-detail', title: 'GST invoices, ready to share', text: 'Create the invoice from the order, print it or send it as a PDF. Payments and credit notes stay linked to it.' },
-  { key: 'stock', label: 'Stock', img: '13-stock-on-hand', title: 'Know exactly what is in each godown', text: 'Stock on hand, reserved and available, per godown and van, valued at average cost. Low-stock items stand out.' },
-  { key: 'ageing', label: 'Receivables', img: '21-receivable-ageing', title: 'Know who owes you, and for how long', text: 'Outstanding by customer split into 0–30, 31–60, 61–90 and 90+ days, with a full ledger one click away.' },
-  { key: 'field', label: 'Field visits', img: '29-visits', title: 'See your team’s day in the field', text: 'Check-ins at shops with location, what was ordered or collected at each visit, and attendance for the day.' },
-  { key: 'gst', label: 'GST reports', img: '22-gst-summary', title: 'Month-end GST without the rush', text: 'GST summary by rate and HSN, sales and purchase registers, ready to hand to your accountant or export to Excel.' },
-];
-
-const FLOW = [
-  { icon: ShoppingCart, title: 'Order at the shop', text: 'Salesman books it on the phone' },
-  { icon: ShieldCheck, title: 'Approve', text: 'Above-limit orders wait for a manager' },
-  { icon: FileText, title: 'Invoice', text: 'GST invoice in one click' },
-  { icon: Truck, title: 'Dispatch', text: 'Stock leaves the godown or van' },
-  { icon: Banknote, title: 'Collect', text: 'Cash, UPI, cheque or bank' },
-  { icon: BarChart3, title: 'Report', text: 'Sales, profit and GST update live' },
-];
-
-const ROLES = [
-  { title: 'Owner', points: ['Live sales, profit and cash position', 'Who owes you and who you owe', 'Approve big orders and discounts'] },
-  { title: 'Salesman', points: ['Today’s beat and shops to visit', 'Book orders and collect payments', 'Own targets, van stock and expenses'] },
-  { title: 'Accountant', points: ['Invoices, receipts and credit notes', 'Supplier bills and payments', 'GST summary and ledgers'] },
-  { title: 'Warehouse', points: ['Orders waiting for dispatch', 'Goods receipts and transfers', 'Stock checks and adjustments'] },
-];
-
-const PAINS = [
-  { before: 'Orders come in on WhatsApp, calls and paper slips', after: 'Every order is booked in one place, with the right rate' },
-  { before: 'Stock in the register never matches the godown', after: 'Stock moves by itself with every invoice and receipt' },
-  { before: 'Udhaar is tracked in a diary', after: 'Each customer’s balance and overdue days, always current' },
-  { before: 'Month-end GST takes days of sorting bills', after: 'GST summary and registers are ready any day' },
 ];
 
 const STEPS = [
@@ -127,17 +70,35 @@ const SECURITY = [
   { icon: History, title: 'Full history', text: 'Each order and invoice keeps a record of who created, changed or approved it.' },
 ];
 
-const FAQS = [
-  { q: 'Who is ElevIQ BizFlow for?', a: 'Distributors, wholesalers, stockists and manufacturers who sell to shops through salesmen, and want orders, billing, stock and collections in one app.' },
-  { q: 'Does it work on mobile?', a: 'Yes. It runs in the browser on any phone, tablet or computer, and can be installed on Android and iPhone home screens like an app. Salesmen get a phone-friendly layout with a bottom menu.' },
-  { q: 'Are invoices GST-compliant?', a: 'Invoices carry GSTIN, HSN codes and the CGST/SGST or IGST split, and the GST summary report groups your sales by rate and HSN for filing.' },
-  { q: 'Can we bring in our existing data?', a: 'Yes. Customers, products and opening stock can be imported from Excel, and our team helps you with it during setup.' },
-  { q: 'Can I control what each employee sees?', a: 'Yes. Permissions are set per role, so a salesman can book orders and collect payments, the warehouse handles dispatch and stock, and only the people you choose see costs, profit or reports.' },
-  { q: 'Do I need to install anything on a server?', a: 'No. ElevIQ BizFlow runs in the cloud. You sign in with your company code, email or mobile number and password.' },
-  { q: 'How much does it cost?', a: 'Plans depend on the modules you need and the number of users. Book a demo and we will share pricing for your business size.' },
-];
-
 // ---------------------------------------------------------------------------
+
+const RegionContext = createContext(null);
+const useRegion = () => useContext(RegionContext);
+
+/** Both numbers, the visitor's own country first. */
+const phonesFor = (region) => [...CONTACT.phones].sort((a, b) => (b.region === region) - (a.region === region));
+
+/** Lets a visitor correct the region guessed from the time zone. */
+function RegionPicker({ className }) {
+  const { region, setRegion } = useRegion();
+  return (
+    <label className={cn('items-center gap-1.5 text-sm font-medium', className)}>
+      <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="sr-only">Country</span>
+      <select
+        value={region}
+        onChange={(e) => setRegion(e.target.value)}
+        className="cursor-pointer rounded-md bg-transparent py-1 pr-1 outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      >
+        {REGIONS.map((r) => (
+          <option key={r.code} value={r.code} className="bg-white text-slate-900">
+            {r.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
 
 /** Fades a block in when it scrolls into view (skipped for reduced motion). */
 function Reveal({ as = 'div', className, delay = 0, children, ...rest }) {
@@ -271,6 +232,7 @@ function Header() {
         </nav>
 
         <div className="flex items-center gap-2">
+          <RegionPicker className="mr-1 hidden text-slate-600 lg:flex" />
           <Link
             to="/login"
             className="hidden items-center gap-1.5 rounded-full border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 sm:inline-flex"
@@ -310,6 +272,7 @@ function Header() {
           <Link to="/login" className="mt-2 flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-brand-700 hover:bg-brand-50">
             <LogIn className="h-4 w-4" /> Sign in to your workspace
           </Link>
+          <RegionPicker className="mt-1 flex px-3 py-2.5 text-slate-700" />
         </nav>
       )}
     </header>
@@ -317,6 +280,7 @@ function Header() {
 }
 
 function Hero() {
+  const { badge, intro, highlights, img } = useRegion();
   return (
     <section className="relative overflow-hidden pb-16 pt-10 sm:pb-24 sm:pt-16">
       <div
@@ -331,7 +295,7 @@ function Hero() {
         <div>
           <Reveal>
             <span className="inline-flex items-center gap-2 rounded-full border border-brand-200 bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-700">
-              <Sparkles className="h-3.5 w-3.5" /> Made for Indian distributors & wholesalers
+              <Sparkles className="h-3.5 w-3.5" /> {badge}
             </span>
           </Reveal>
           <Reveal delay={80}>
@@ -342,8 +306,7 @@ function Hero() {
           </Reveal>
           <Reveal delay={160}>
             <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-600">
-              ElevIQ BizFlow puts orders, GST billing, stock, collections, purchase and your field team in one app, on the
-              phone in your salesman’s hand and the laptop on your desk.
+              {intro}
             </p>
           </Reveal>
           <Reveal delay={240} className="mt-8 flex flex-wrap gap-3">
@@ -361,7 +324,7 @@ function Hero() {
             </a>
           </Reveal>
           <Reveal delay={320} as="ul" className="mt-8 grid max-w-lg grid-cols-2 gap-x-6 gap-y-2.5 text-sm text-slate-700">
-            {['GST-ready invoices', 'Works on any phone', 'Your data kept separate', 'Excel import & export'].map((t) => (
+            {highlights.map((t) => (
               <li key={t} className="flex items-center gap-2">
                 <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" /> {t}
               </li>
@@ -370,9 +333,9 @@ function Hero() {
         </div>
 
         <Reveal delay={200} className="relative">
-          <BrowserFrame src={IMG('01-dashboard')} alt="ElevIQ BizFlow dashboard with sales, profit, collections and stock" eager />
+          <BrowserFrame src={img('01-dashboard')} alt="ElevIQ BizFlow dashboard with sales, profit, collections and stock" eager />
           <PhoneFrame
-            src={IMG('41-phone-orders')}
+            src={img('41-phone-orders')}
             alt="Orders list on a phone"
             className="absolute -bottom-10 -left-4 hidden w-[24%] sm:block lg:-left-10"
           />
@@ -392,6 +355,7 @@ function Hero() {
 }
 
 function Pains() {
+  const { pains } = useRegion();
   return (
     <section className="border-y border-slate-200 bg-slate-50 py-16 sm:py-20">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -401,7 +365,7 @@ function Pains() {
           text="The day-to-day problems every growing distributor runs into, and what changes with BizFlow."
         />
         <div className="mt-12 grid gap-4 md:grid-cols-2">
-          {PAINS.map((p, i) => (
+          {pains.map((p, i) => (
             <Reveal key={p.before} delay={i * 80} className="grid items-stretch gap-2 sm:grid-cols-[1fr_auto_1fr] sm:gap-3">
               <div className="rounded-2xl border border-red-100 bg-white p-4 text-sm text-slate-600">
                 <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-red-500">Today</span>
@@ -423,6 +387,7 @@ function Pains() {
 }
 
 function Modules() {
+  const { modules } = useRegion();
   return (
     <section id="modules" className="scroll-mt-20 py-16 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -432,7 +397,7 @@ function Modules() {
           text="Each module works on the same data, so an order becomes an invoice, moves stock, and shows up in the customer’s balance and your reports without typing anything twice."
         />
         <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {MODULES.map((m, i) => (
+          {modules.map((m, i) => (
             <Reveal
               key={m.title}
               delay={(i % 4) * 70}
@@ -452,8 +417,9 @@ function Modules() {
 }
 
 function Tour() {
-  const [active, setActive] = useState(TOUR[0].key);
-  const item = TOUR.find((t) => t.key === active) || TOUR[0];
+  const { tour, img } = useRegion();
+  const [active, setActive] = useState(tour[0].key);
+  const item = tour.find((t) => t.key === active) || tour[0];
   return (
     <section id="tour" className="scroll-mt-20 bg-[#070d1c] py-16 text-white sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -464,7 +430,7 @@ function Tour() {
         </Reveal>
 
         <div className="mt-10 flex gap-2 overflow-x-auto pb-2 sm:justify-center" role="tablist" aria-label="Product screens">
-          {TOUR.map((t) => (
+          {tour.map((t) => (
             <button
               key={t.key}
               type="button"
@@ -489,12 +455,12 @@ function Tour() {
               See it with your own products <ArrowRight className="h-4 w-4" />
             </a>
           </div>
-          <BrowserFrame key={item.key} src={IMG(item.img)} alt={item.title} className="shadow-black/40" />
+          <BrowserFrame key={item.key} src={img(item.img)} alt={item.title} className="shadow-black/40" />
         </div>
         {/* Preload the other screens once the tour is reached. */}
         <div className="hidden" aria-hidden="true">
-          {TOUR.filter((t) => t.key !== active).map((t) => (
-            <img key={t.key} src={IMG(t.img)} alt="" loading="lazy" />
+          {tour.filter((t) => t.key !== active).map((t) => (
+            <img key={t.key} src={img(t.img)} alt="" loading="lazy" />
           ))}
         </div>
       </div>
@@ -503,6 +469,7 @@ function Tour() {
 }
 
 function Flow() {
+  const { flow, roles } = useRegion();
   return (
     <section id="how" className="scroll-mt-20 py-16 sm:py-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -512,7 +479,7 @@ function Flow() {
           text="Each step picks up where the last one left off. Nothing is re-entered, and stock and balances stay right at every step."
         />
         <ol className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
-          {FLOW.map((s, i) => (
+          {flow.map((s, i) => (
             <Reveal as="li" key={s.title} delay={i * 80} className="relative rounded-2xl border border-slate-200 bg-white p-5 text-center">
               <span className="absolute left-4 top-4 text-xs font-bold text-slate-300">{String(i + 1).padStart(2, '0')}</span>
               <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-violet-600 text-white shadow-md shadow-brand-600/30">
@@ -520,7 +487,7 @@ function Flow() {
               </span>
               <h3 className="mt-4 text-sm font-semibold text-slate-900">{s.title}</h3>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">{s.text}</p>
-              {i < FLOW.length - 1 && (
+              {i < flow.length - 1 && (
                 <ArrowRight className="absolute -right-3.5 top-1/2 z-10 hidden h-5 w-5 -translate-y-1/2 rounded-full bg-white text-brand-400 lg:block" />
               )}
             </Reveal>
@@ -528,7 +495,7 @@ function Flow() {
         </ol>
 
         <div className="mt-16 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {ROLES.map((r, i) => (
+          {roles.map((r, i) => (
             <Reveal key={r.title} delay={i * 80} className="rounded-2xl bg-slate-50 p-6 ring-1 ring-slate-200">
               <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">For the</p>
               <h3 className="text-xl font-bold text-slate-900">{r.title}</h3>
@@ -548,6 +515,7 @@ function Flow() {
 }
 
 function Mobile() {
+  const { img } = useRegion();
   return (
     <section id="mobile" className="scroll-mt-20 overflow-hidden bg-gradient-to-br from-brand-50 via-white to-violet-50 py-16 sm:py-24">
       <div className="mx-auto grid max-w-7xl items-center gap-12 px-4 sm:px-6 lg:grid-cols-2">
@@ -578,8 +546,8 @@ function Mobile() {
           </ul>
         </div>
         <Reveal delay={150} className="relative mx-auto flex w-full max-w-md justify-center gap-4">
-          <PhoneFrame src={IMG('40-phone-dashboard')} alt="Dashboard on a phone" className="w-1/2 translate-y-6" />
-          <PhoneFrame src={IMG('42-phone-reports')} alt="Reports on a phone" className="w-1/2 -translate-y-6" />
+          <PhoneFrame src={img('40-phone-dashboard')} alt="Dashboard on a phone" className="w-1/2 translate-y-6" />
+          <PhoneFrame src={img('42-phone-reports')} alt="Reports on a phone" className="w-1/2 -translate-y-6" />
         </Reveal>
       </div>
     </section>
@@ -619,12 +587,13 @@ function Security() {
 }
 
 function Faq() {
+  const { faqs } = useRegion();
   return (
     <section id="faq" className="scroll-mt-20 border-t border-slate-200 bg-slate-50 py-16 sm:py-24">
       <div className="mx-auto max-w-3xl px-4 sm:px-6">
         <SectionHeading eyebrow="FAQ" title="Questions, answered" />
         <div className="mt-10 space-y-3">
-          {FAQS.map((f) => (
+          {faqs.map((f) => (
             <details key={f.q} className="group rounded-2xl border border-slate-200 bg-white px-5 open:shadow-sm">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-4 font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
                 {f.q}
@@ -660,11 +629,13 @@ const guessPhoneCode = () => {
   }
   return DEFAULT_PHONE_CODE;
 };
+const phoneCodeFor = (region) => REGIONS.find((r) => r.code === region)?.phoneCode || guessPhoneCode();
 
 const DEMO_FIELDS = ['name', 'business', 'mobile', 'city', 'email'];
 
 function DemoForm() {
-  const [form, setForm] = useState(() => ({ name: '', business: '', countryCode: guessPhoneCode(), mobile: '', city: '', email: '', type: '', team: '', website: '' }));
+  const { region } = useRegion();
+  const [form, setForm] = useState(() => ({ name: '', business: '', countryCode: phoneCodeFor(region), mobile: '', city: '', email: '', type: '', team: '', website: '' }));
   const [errors, setErrors] = useState({});
   // idle | sending | saved | failed
   const [state, setState] = useState('idle');
@@ -675,6 +646,10 @@ function DemoForm() {
     const key = k === 'countryCode' ? 'mobile' : k;
     setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
   };
+  // Another region picked: start with its code, unless a number is already typed.
+  useEffect(() => {
+    setForm((f) => (f.mobile.trim() ? f : { ...f, countryCode: phoneCodeFor(region) }));
+  }, [region]);
   const country = findPhoneCountry(form.countryCode);
   const fullMobile = `${form.countryCode} ${nationalDigits(form.mobile, form.countryCode)}`;
 
@@ -756,9 +731,11 @@ function DemoForm() {
             ))}
           </ul>
           <div className="mt-10 space-y-3 text-sm">
-            <a href={CONTACT.phoneHref} className="flex items-center gap-3 text-slate-200 hover:text-white">
-              <Phone className="h-4 w-4 text-brand-300" /> {CONTACT.phone}
-            </a>
+            {phonesFor(region).map((p) => (
+              <a key={p.href} href={p.href} className="flex items-center gap-3 text-slate-200 hover:text-white">
+                <Phone className="h-4 w-4 text-brand-300" /> {p.text} <span className="text-slate-400">({p.country})</span>
+              </a>
+            ))}
             <a href={`mailto:${CONTACT.email}`} className="flex items-center gap-3 text-slate-200 hover:text-white">
               <Mail className="h-4 w-4 text-brand-300" /> {CONTACT.email}
             </a>
@@ -782,7 +759,7 @@ function DemoForm() {
                     <MessageCircle className="mx-auto h-12 w-12 text-brand-500" />
                     <h3 className="mt-4 text-xl font-bold">We couldn’t send your request</h3>
                     <p className="mx-auto mt-2 max-w-sm text-sm text-slate-600">
-                      Something went wrong on our side. Send the same details to us on WhatsApp instead, or call {CONTACT.phone}.
+                      Something went wrong on our side. Send the same details to us on WhatsApp instead, or call {phonesFor(region).map((p) => p.text).join(' or ')}.
                     </p>
                   </>
                 )}
@@ -905,6 +882,7 @@ function DemoForm() {
 }
 
 function Footer() {
+  const { region, footer } = useRegion();
   return (
     <footer className="border-t border-white/10 bg-[#050a16] py-12 text-sm text-slate-400">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 sm:px-6 md:grid-cols-[1.5fr_1fr_1fr]">
@@ -916,7 +894,7 @@ function Footer() {
             </span>
           </div>
           <p className="mt-4 max-w-sm leading-relaxed">
-            Orders, GST billing, stock, collections and field sales in one app for distributors and wholesalers.
+            {footer}
           </p>
         </div>
         <div>
@@ -939,11 +917,13 @@ function Footer() {
         <div>
           <p className="font-semibold text-white">Contact</p>
           <ul className="mt-3 space-y-2">
-            <li>
-              <a href={CONTACT.phoneHref} className="flex items-center gap-2 hover:text-white">
-                <Phone className="h-4 w-4" /> {CONTACT.phone}
-              </a>
-            </li>
+            {phonesFor(region).map((p) => (
+              <li key={p.href}>
+                <a href={p.href} className="flex items-center gap-2 hover:text-white">
+                  <Phone className="h-4 w-4" /> {p.text} <span className="text-slate-500">({p.country})</span>
+                </a>
+              </li>
+            ))}
             <li>
               <a href={`mailto:${CONTACT.email}`} className="flex items-center gap-2 break-all hover:text-white">
                 <Mail className="h-4 w-4 shrink-0" /> {CONTACT.email}
@@ -970,39 +950,55 @@ function Footer() {
 }
 
 export default function Landing() {
+  const [region, setRegionState] = useState(detectRegion);
+  const setRegion = useCallback((code) => {
+    saveRegion(code);
+    setRegionState(code);
+  }, []);
+  const content = useMemo(() => ({ ...landingContent(region), setRegion }), [region, setRegion]);
+
   useEffect(() => {
     const prevTitle = document.title;
-    document.title = 'ElevIQ BizFlow · Orders, GST billing, stock & field sales app for distributors';
+    return () => {
+      document.title = prevTitle;
+    };
+  }, []);
+  useEffect(() => {
+    document.title = content.pageTitle;
+  }, [content.pageTitle]);
+
+  useEffect(() => {
     const root = document.documentElement;
     const hadDark = root.classList.contains('dark');
     // The marketing page has its own light design, whatever the app theme is.
     root.classList.remove('dark');
     root.style.scrollBehavior = 'smooth';
     return () => {
-      document.title = prevTitle;
       root.style.scrollBehavior = '';
       if (hadDark) root.classList.add('dark');
     };
   }, []);
 
   return (
-    <div id="top" className="min-h-screen bg-white font-sans text-slate-900 antialiased">
-      <a href="#modules" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2">
-        Skip to content
-      </a>
-      <Header />
-      <main>
-        <Hero />
-        <Pains />
-        <Modules />
-        <Tour />
-        <Flow />
-        <Mobile />
-        <Security />
-        <Faq />
-        <DemoForm />
-      </main>
-      <Footer />
-    </div>
+    <RegionContext.Provider value={content}>
+      <div id="top" className="min-h-screen bg-white font-sans text-slate-900 antialiased">
+        <a href="#modules" className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-3 focus:py-2">
+          Skip to content
+        </a>
+        <Header />
+        <main>
+          <Hero />
+          <Pains />
+          <Modules />
+          <Tour />
+          <Flow />
+          <Mobile />
+          <Security />
+          <Faq />
+          <DemoForm />
+        </main>
+        <Footer />
+      </div>
+    </RegionContext.Provider>
   );
 }

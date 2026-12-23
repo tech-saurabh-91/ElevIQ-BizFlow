@@ -436,6 +436,7 @@ export const refreshTokens = async ({ token, ip, userAgent, res }) => {
       timezone: company.timezone,
       country: company.address?.country || '',
       locale: await localeForCountry(company.address?.country),
+      financialYearStartMonth: company.financialYearStartMonth,
     },
     user: {
       id: String(user._id),

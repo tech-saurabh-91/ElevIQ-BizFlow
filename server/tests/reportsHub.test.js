@@ -128,6 +128,24 @@ describe('Figures', () => {
   test('GST summary nets output against input tax', async () => {
     const res = await get('/api/v1/reports/hub/run/gst-summary');
     expect(res.body.data.rows[0]).toMatchObject({ outTax: 135, inTaxable: 1000, inTax: 180, net: -45 });
+    expect(res.body.data.note).toContain('GSTR-1');
+  });
+
+  test('the tax summary of a Kenyan company never mentions the Indian GST portal', async () => {
+    const Company = (await import('../src/models/Company.js')).default;
+    const Setting = (await import('../src/models/Setting.js')).default;
+    const move = async (country, taxLabel) => {
+      await Company.updateOne({ _id: state.companyId }, { $set: { 'address.country': country } });
+      await inTenant(() => Setting.updateOne({}, { $set: { 'tax.taxLabel': taxLabel } }));
+    };
+    await move('Kenya', 'VAT');
+    try {
+      const { note } = (await get('/api/v1/reports/hub/run/gst-summary')).body.data;
+      expect(note).toContain('tax return');
+      expect(note).not.toMatch(/GST/);
+    } finally {
+      await move('India', 'GST');
+    }
   });
 
   test('purchase register and stock valuation agree with the purchase', async () => {

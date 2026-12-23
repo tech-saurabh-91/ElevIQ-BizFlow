@@ -73,6 +73,13 @@ describe('Number locale follows the company country', () => {
     expect(me.status).toBe(200);
     expect(me.body.data.company.locale).toBe('en-KE');
 
+    // A page reload goes through /refresh: it must send the same company facts.
+    const refreshed = await request.post('/api/auth/refresh').set('Cookie', login.headers['set-cookie']).send({});
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.data.company.locale).toBe('en-KE');
+    expect(refreshed.body.data.company.financialYearStartMonth).toBe(login.body.data.company.financialYearStartMonth);
+    expect(refreshed.body.data.company.financialYearStartMonth).toBeGreaterThan(0);
+
     const india = await makeCompany('LOCIN1', 'India', 'admin@in.test');
     const login2 = await request.post('/api/auth/login').send(india);
     expect(login2.body.data.company.locale).toBe('en-IN');

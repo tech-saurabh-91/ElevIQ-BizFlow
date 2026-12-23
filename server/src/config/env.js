@@ -51,7 +51,8 @@ export const env = {
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   corsOrigins: (process.env.CORS_ORIGINS || 'http://localhost:5173')
     .split(',')
-    .map((o) => o.trim())
+    // Browsers send the origin without a trailing slash, so ignore one in the setting.
+    .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean),
 
   mongoUri: required('MONGO_URI'),

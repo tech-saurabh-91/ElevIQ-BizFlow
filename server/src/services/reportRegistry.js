@@ -1307,7 +1307,8 @@ const gstSummary = {
       col('net', 'Net tax payable', 'money'),
     ];
     return finish(columns, rows, {
-      note: 'Net of sales returns and purchase returns. A guide for filing - reconcile with your GST portal (GSTR-1 / 2B / 3B) before paying.',
+      // The GST portal and its GSTR forms exist only in India.
+      note: `Net of sales returns and purchase returns. A guide for filing - reconcile with your ${ctx.word?.('GSTIN') === 'GSTIN' ? 'GST portal (GSTR-1 / 2B / 3B)' : 'tax return'} before paying.`,
     });
   },
 };
