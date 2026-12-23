@@ -24,6 +24,7 @@ import {
   PAYMENT_MODES,
   PAYMENT_TERMS,
   paymentModeLabel,
+  paymentModesFor,
   paymentTermLabel,
 } from '@/components/company/order-shared';
 import {
@@ -879,7 +880,7 @@ export default function InvoiceEditor() {
 
                 <Field label="Payment mode" error={errors.paymentMode?.message}>
                   <Select {...register('paymentMode')}>
-                    {PAYMENT_MODES.map((value) => (
+                    {paymentModesFor(PAYMENT_MODES, company?.country, [invoice?.paymentMode, options?.order?.paymentMode]).map((value) => (
                       <option key={value} value={value}>
                         {paymentModeLabel(value)}
                       </option>

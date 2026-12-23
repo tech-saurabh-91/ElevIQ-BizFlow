@@ -17,6 +17,7 @@ export const ORDER_PAYMENT_MODES = Object.freeze([
   'CASH',
   'CREDIT',
   'UPI',
+  'MPESA',
   'CHEQUE',
   'BANK_TRANSFER',
   'CARD',

@@ -43,6 +43,7 @@ import { activeVanOf, assertDayClosed } from '../../services/vanService.js';
 import { recordMovement, resolveDefaultWarehouse, assertWarehouseStock, releaseReservation, reserveStock } from '../../services/inventoryService.js';
 import { baseQtyOf } from '../../services/catalogService.js';
 import { companyToday, tzOf } from '../../utils/companyTime.js';
+import { assertPaymentMode } from '../../utils/paymentModes.js';
 import { numberOutOfYear } from '../../utils/numberSeries.js';
 import { effectivePriceList } from '../../services/priceListService.js';
 
@@ -689,6 +690,7 @@ export const create = asyncHandler(async (req, res) => {
     priced = await priceDirectLines(req, rawItems, { products, priceList, settings, customer, date: dateOrNull(payload.invoiceDate) || new Date() });
   }
 
+  assertPaymentMode(req, payload.paymentMode, { field: 'paymentMode', kept: [order?.paymentMode] });
   const snapshot = snapshotFor({ customer, order, payload, settings, req });
   if (billed.length) {
     snapshot.orders = billed.map((o) => o._id);
@@ -754,6 +756,7 @@ export const update = asyncHandler(async (req, res) => {
   const before = toPlain(invoice);
   const payload = await validateRefs({ ...req.body });
   delete payload.issue;
+  assertPaymentMode(req, payload.paymentMode, { field: 'paymentMode', kept: [invoice.paymentMode] });
 
   const customer = payload.customerId ? await getCustomer(payload.customerId) : await Customer.findById(invoice.customerId);
   if (!customer) throw new BadRequestError('Customer not found', 'INVALID_REFERENCE');

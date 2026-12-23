@@ -16,6 +16,7 @@ import { listDocuments } from '../../utils/query.js';
 import { audit } from '../../middlewares/audit.js';
 import { AUDIT_ACTIONS, BILL_STATUS, GRN_STATUS, MOVEMENT_TYPES, SUPPLIER_DOC_STATUS } from '../../config/constants.js';
 import { BadRequestError, ConflictError } from '../../utils/errors.js';
+import { assertPaymentMode } from '../../utils/paymentModes.js';
 import { toPlain, loadDoc, dateOrNull } from './_helpers.js';
 import { taxBreakupFor, sellerStateOf } from '../../services/orderService.js';
 import { recordMovement, assertWarehouseStock } from '../../services/inventoryService.js';
@@ -422,6 +423,7 @@ export const paymentFormOptions = asyncHandler(async (req, res) => {
 export const createPayment = asyncHandler(async (req, res) => {
   const settings = await settingsOf(req);
   const body = req.body;
+  assertPaymentMode(req, body.mode);
   const supplier = await loadSupplier(body.supplierId);
   const amount = r2(body.amount);
   if (amount <= 0) throw new BadRequestError('Amount must be more than zero', 'VALIDATION_ERROR');

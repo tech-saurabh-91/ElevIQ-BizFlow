@@ -27,16 +27,9 @@ import { useAuth } from '@/hooks/useAuth';
 import { formatDate, formatMoney } from '@/utils/format';
 import { cn } from '@/utils/cn';
 import { PurchaseDocDialog } from '@/components/company/purchase-view';
+import { REFERENCE_NEEDED, paymentModeLabel, paymentModesFor, referenceText } from '@/lib/paymentModes';
 
-const MODES = [
-  ['BANK_TRANSFER', 'Bank transfer'],
-  ['UPI', 'UPI'],
-  ['CHEQUE', 'Cheque'],
-  ['CASH', 'Cash'],
-  ['CARD', 'Card'],
-  ['OTHER', 'Other'],
-];
-const modeLabel = (m) => MODES.find(([v]) => v === m)?.[1] || m;
+const MODES = ['BANK_TRANSFER', 'UPI', 'MPESA', 'CHEQUE', 'CASH', 'CARD', 'OTHER'];
 
 /** Money paid to suppliers, set against their bills (the rest is an advance). */
 export default function SupplierPayments() {
@@ -154,7 +147,7 @@ export default function SupplierPayments() {
                   </TableCell>
                   <TableCell className="font-medium">{p.supplierName}</TableCell>
                   <TableCell>
-                    {modeLabel(p.mode)}
+                    {paymentModeLabel(p.mode)}
                     {p.reference && <span className="block text-xs text-muted-foreground">{p.reference}</span>}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
@@ -213,6 +206,7 @@ export default function SupplierPayments() {
 }
 
 export function PayDialog({ onClose, money , asPage = false, onSaved, initialSupplierId = '' }) {
+  const { company } = useAuth();
   const queryClient = useQueryClient();
   const [supplierId, setSupplierId] = useState(initialSupplierId);
   const [form, setForm] = useState({ amount: '', paymentDate: todayInput(), mode: 'BANK_TRANSFER', reference: '', notes: '' });
@@ -263,7 +257,7 @@ export function PayDialog({ onClose, money , asPage = false, onSaved, initialSup
     },
     onError: (err) => setError(apiError(err)),
   });
-  const needsReference = ['UPI', 'CHEQUE', 'BANK_TRANSFER'].includes(form.mode) && !form.reference.trim();
+  const needsReference = REFERENCE_NEEDED[form.mode] && !form.reference.trim();
   const canSave = supplierId && amount > 0 && advance >= -0.009 && !overBill && !needsReference;
 
   return (
@@ -295,20 +289,20 @@ export function PayDialog({ onClose, money , asPage = false, onSaved, initialSup
           </Field>
           <Field label="Mode">
             <Select value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
-              {MODES.map(([v, l]) => (
+              {paymentModesFor(MODES, company?.country).map((v) => (
                 <option key={v} value={v}>
-                  {l}
+                  {paymentModeLabel(v)}
                 </option>
               ))}
             </Select>
           </Field>
           <Field
-            label="UTR / cheque no."
+            label={referenceText(form.mode).label}
             className="sm:col-span-2"
-            required={['UPI', 'CHEQUE', 'BANK_TRANSFER'].includes(form.mode)}
-            hint={['UPI', 'CHEQUE', 'BANK_TRANSFER'].includes(form.mode) ? 'Required for UPI, cheque and bank transfer' : undefined}
+            required={Boolean(REFERENCE_NEEDED[form.mode])}
+            hint={REFERENCE_NEEDED[form.mode] ? `Required for ${form.mode === 'BANK_TRANSFER' ? 'a bank transfer' : form.mode === 'CHEQUE' ? 'a cheque' : paymentModeLabel(form.mode)}` : undefined}
           >
-            <Input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder={form.mode === 'CASH' ? 'Optional' : 'e.g. HDFCN26112300418'} />
+            <Input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder={referenceText(form.mode).placeholder} />
           </Field>
         </div>
 

@@ -15,6 +15,7 @@ import { Ban, FileText, PackagePlus, Printer, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PrintStatus, openDocumentPdf } from '@/components/company/print-control';
 import { useTaxLabels } from '@/hooks/useLocations';
+import { paymentModeLabel } from '@/lib/paymentModes';
 
 /**
  * Read-only view of a saved purchase document: purchase order, goods receipt,
@@ -210,7 +211,7 @@ export function PurchaseDocDialog({ kind, id, onClose, asPage = false }) {
             {kind === 'grn' && <Fact label="Supplier invoice">{doc.invoiceNo}</Fact>}
             {kind === 'grn' && <Fact label="Vehicle">{doc.vehicleNo}</Fact>}
             {kind === 'grn' && <Fact label="E-way bill">{doc.eWayBillNo}</Fact>}
-            {kind === 'payment' && <Fact label="Mode">{humanize(doc.mode)}</Fact>}
+            {kind === 'payment' && <Fact label="Mode">{paymentModeLabel(doc.mode)}</Fact>}
             {kind === 'payment' && <Fact label="Reference">{doc.reference}</Fact>}
             {kind === 'return' && <Fact label="Against GRN">{doc.grnNo}</Fact>}
             {kind === 'return' && <Fact label="Reason">{doc.reason}</Fact>}

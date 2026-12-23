@@ -19,8 +19,10 @@ import {
  * Wording of the public home page per region. The region decides the tax name,
  * the payment types, the words for a warehouse and which screenshots are shown.
  *
- * Only name things the app really does: it has no M-Pesa payment type and no
- * KRA eTIMS connection today, so neither is mentioned for Kenya.
+ * Only name things the app really does. M-Pesa is a payment mode recorded by
+ * hand with its transaction code (no link to Safaricom), so never
+ * promise automatic collection or matching. There is no KRA eTIMS connection
+ * today, so that is not mentioned for Kenya.
  */
 export const REGIONS = [
   { code: 'IN', label: 'India', phoneCode: '+91' },
@@ -88,7 +90,7 @@ const WORDS = {
     Tax: 'VAT',
     aTaxInvoice: 'a VAT invoice',
     store: 'warehouse',
-    pay: 'cash, cheque, card or bank',
+    pay: 'cash, M-Pesa, cheque or bank',
     credit: 'Customer credit is tracked in a diary',
     taxReport: 'VAT on sales against VAT on purchases, month by month, with sales and purchase registers ready to hand to your accountant or export to Excel.',
     taxFaq: {

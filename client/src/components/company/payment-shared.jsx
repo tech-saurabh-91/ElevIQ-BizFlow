@@ -20,7 +20,7 @@ import { openDocumentPdf } from '@/components/company/print-control';
 
 export const PAYMENT_STATUSES = ['DRAFT', 'RECEIVED', 'BOUNCED', 'CANCELLED'];
 
-export const PAYMENT_MODES = ['CASH', 'UPI', 'CHEQUE', 'BANK_TRANSFER', 'CARD', 'OTHER'];
+export const PAYMENT_MODES = ['CASH', 'UPI', 'MPESA', 'CHEQUE', 'BANK_TRANSFER', 'CARD', 'OTHER'];
 
 export const PAYMENT_REASONS = [
   'INVOICE_SETTLEMENT',
@@ -29,7 +29,7 @@ export const PAYMENT_REASONS = [
   'OTHER',
 ];
 
-export const paymentModeLabel = (value) => (value === 'UPI' ? 'UPI' : titleCase(String(value || '').replace(/_/g, ' ')));
+export { paymentModeLabel, paymentModesFor } from '@/lib/paymentModes';
 
 export const paymentReasonLabel = (value) => titleCase(String(value || '').replace(/_/g, ' '));
 

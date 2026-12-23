@@ -34,6 +34,7 @@ import {
   findPriceEntry,
   orderIdOf,
   paymentModeLabel,
+  paymentModesFor,
   paymentTermLabel,
 } from '@/components/company/order-shared';
 import { breakupRows, buyerStateOf } from '@/utils/tax';
@@ -645,7 +646,7 @@ export default function OrderEditor() {
 
                 <Field label="Payment mode" error={errors.paymentMode?.message}>
                   <Select {...register('paymentMode')}>
-                    {PAYMENT_MODES.map((mode) => (
+                    {paymentModesFor(PAYMENT_MODES, company?.country, [order?.paymentMode]).map((mode) => (
                       <option key={mode} value={mode}>
                         {paymentModeLabel(mode)}
                       </option>

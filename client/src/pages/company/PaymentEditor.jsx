@@ -24,8 +24,10 @@ import {
   PAYMENT_MODES,
   PAYMENT_REASONS,
   paymentModeLabel,
+  paymentModesFor,
   paymentReasonLabel,
 } from '@/components/company/payment-shared';
+import { REFERENCE_NEEDED, referenceText } from '@/lib/paymentModes';
 
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
@@ -62,7 +64,7 @@ const schema = z.object({
   if (v.mode === 'CHEQUE' && v.chequeDate && v.chequeDate < (v.paymentDate || todayInput())) {
     ctx.addIssue({ code: 'custom', path: ['chequeDate'], message: 'Cheque date cannot be before the payment date' });
   }
-  const needed = { UPI: 'Enter the UPI transaction ID (UTR)', CHEQUE: 'Enter the cheque number', BANK_TRANSFER: 'Enter the bank reference / UTR' }[v.mode];
+  const needed = REFERENCE_NEEDED[v.mode];
   if (needed && !String(v.reference || '').trim()) {
     ctx.addIssue({ code: 'custom', path: ['reference'], message: needed });
   }
@@ -489,7 +491,7 @@ export default function PaymentEditor() {
 
                 <Field label="Mode" error={errors.mode?.message}>
                   <Select {...register('mode')}>
-                    {PAYMENT_MODES.map((value) => (
+                    {paymentModesFor(PAYMENT_MODES, company?.country, [payment?.mode]).map((value) => (
                       <option key={value} value={value}>
                         {paymentModeLabel(value)}
                       </option>
@@ -508,11 +510,12 @@ export default function PaymentEditor() {
                 </Field>
 
                 <Field
-                  label="Reference / UTR / cheque no"
+                  label={referenceText(mode).label}
+                  required={Boolean(REFERENCE_NEEDED[mode])}
                   error={errors.reference?.message}
-                  hint={['UPI', 'CHEQUE', 'BANK_TRANSFER'].includes(mode) ? 'Required: the UTR or cheque number, to match the bank statement.' : 'Optional.'}
+                  hint={REFERENCE_NEEDED[mode] ? `Required, to match the ${mode === 'MPESA' ? 'M-Pesa' : 'bank'} statement.` : 'Optional.'}
                 >
-                  <Input {...register('reference')} placeholder="e.g. UPI987654 or CHQ-123456" />
+                  <Input {...register('reference')} placeholder={referenceText(mode).placeholder} />
                 </Field>
 
                 {(mode === 'BANK_TRANSFER' || mode === 'CHEQUE' || mode === 'CARD') && (

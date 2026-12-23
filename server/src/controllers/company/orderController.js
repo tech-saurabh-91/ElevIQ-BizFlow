@@ -52,6 +52,7 @@ import { buildSaleLines, repriceInput } from '../../services/pricingService.js';
 import { hasPermission, limitsFor } from '../../middlewares/rbac.js';
 import { notifyUsers, notifyPermission } from '../../services/notifyService.js';
 import { companyToday, tzOf } from '../../utils/companyTime.js';
+import { assertPaymentMode, paymentModeText } from '../../utils/paymentModes.js';
 import { effectivePriceList } from '../../services/priceListService.js';
 
 /** Relations returned on every order read so the UI never needs a second call. */
@@ -451,6 +452,7 @@ export const get = asyncHandler(async (req, res) => {
 export const create = asyncHandler(async (req, res) => {
   const settings = await settingsOf(req);
   const payload = await validateRefs({ ...req.body });
+  assertPaymentMode(req, payload.paymentMode, { field: 'paymentMode' });
 
   // Van sales: an executive driving a van sells from it, once earlier days
   // are settled (when the van's day close is mandatory).
@@ -521,6 +523,7 @@ export const update = asyncHandler(async (req, res) => {
   const before = toPlain(order);
   const payload = await validateRefs({ ...req.body });
   delete payload.submit;
+  assertPaymentMode(req, payload.paymentMode, { field: 'paymentMode', kept: [order.paymentMode] });
 
   const customer = await getCustomer(payload.customerId || order.customerId);
   const priceList = await getPriceList(
@@ -993,7 +996,7 @@ export const pdf = asyncHandler(async (req, res) => {
       ['Order No.', order.orderNo || 'DRAFT'],
       ['Order Date', dateText(order.orderDate)],
       ['Delivery', dateText(order.expectedDeliveryDate)],
-      ['Payment Term', [order.paymentMode, String(order.paymentTerms || '').replace(/_/g, ' ')].filter(Boolean).join(' / ')],
+      ['Payment Term', [paymentModeText(order.paymentMode), String(order.paymentTerms || '').replace(/_/g, ' ')].filter(Boolean).join(' / ')],
       ['Status', String(order.status || '').replace(/_/g, ' ').toLowerCase()],
     ],
     columns: lineColumns(loc),

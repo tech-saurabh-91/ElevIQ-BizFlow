@@ -36,11 +36,12 @@ export const validToNotPast = (v, ctx) => {
 };
 
 /**
- * superRefine: money paid by UPI, cheque or bank transfer carries its
- * reference (UTR / cheque no.) so it can be matched with the bank statement.
+ * superRefine: money paid by UPI, M-Pesa, cheque or bank transfer carries
+ * its reference (UTR / M-Pesa code / cheque no.) so it can be matched with the bank statement.
  */
-const REFERENCE_NEEDED = {
+export const REFERENCE_NEEDED = {
   UPI: 'Enter the UPI transaction ID (UTR)',
+  MPESA: 'Enter the M-Pesa transaction code',
   CHEQUE: 'Enter the cheque number',
   BANK_TRANSFER: 'Enter the bank reference / UTR',
 };

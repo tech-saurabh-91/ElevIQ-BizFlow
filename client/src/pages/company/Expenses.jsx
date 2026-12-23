@@ -52,13 +52,14 @@ import {
   expenseActionsFor,
 } from '@/components/company/fieldforce-shared';
 import { todayInput } from '@/components/company/form-utils';
+import { paymentModeLabel, paymentModesFor } from '@/lib/paymentModes';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ReceiptButton, ReceiptPicker } from '@/components/company/expense-receipt';
 
 const STATUS_OPTIONS = ['', ...EXPENSE_STATUSES];
 const CATEGORY_OPTIONS = ['', ...EXPENSE_CATEGORIES];
 
-const PAYMENT_MODES = ['CASH', 'UPI', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'OTHER'];
+const PAYMENT_MODES = ['CASH', 'UPI', 'MPESA', 'BANK_TRANSFER', 'CARD', 'CHEQUE', 'OTHER'];
 
 /** Spends that are about getting somewhere: they ask where from and to. */
 const TRAVEL_LIKE = ['TRAVEL', 'FUEL'];
@@ -990,10 +991,18 @@ export default function Expenses() {
               name: 'paymentMode',
               label: 'Payment mode',
               type: 'select',
-              options: PAYMENT_MODES,
+              options: paymentModesFor(PAYMENT_MODES, company?.country, [action.expense?.paymentMode]).map((value) => ({
+                value,
+                label: paymentModeLabel(value),
+              })),
               autoFocus: true,
             },
-            { name: 'paymentReference', label: 'Reference (optional)', type: 'text' },
+            {
+              name: 'paymentReference',
+              type: 'text',
+              label: (v) => (v.paymentMode === 'MPESA' ? 'M-Pesa transaction code' : 'Reference (optional)'),
+              required: (v) => v.paymentMode === 'MPESA',
+            },
             { name: 'note', label: 'Note (optional)', type: 'text' },
           ]}
           errorTitle="Could not mark as paid"

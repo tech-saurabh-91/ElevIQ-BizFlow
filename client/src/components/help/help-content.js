@@ -122,7 +122,7 @@ export const GUIDES = [
       {
         steps: [
           'Open Payments & Collections (My Collections for salesmen) and tap New payment.',
-          'Choose the customer, the amount and the mode: cash, cheque, UPI, bank transfer...',
+          'Choose the customer, the amount and the mode: cash, cheque, bank transfer, UPI (India) or M-Pesa (Kenya). Enter the UTR, M-Pesa code or cheque number when it asks for one.',
           'Set it against that customer\'s open invoices. Anything left over stays as an advance on the customer.',
           'Save. The customer\'s outstanding goes down straight away.',
         ],
@@ -399,7 +399,7 @@ export const FAQS = [
   { q: 'Where is the visits report?', a: 'Reports > Register Reports > Visit Register. It shows check-in and check-out times, time at the shop, where the rep checked in, outcome and no-order reason, and exports to Excel.', roles: ['COMPANY_ADMIN', 'MANAGER'], k: 'visits report register field activity check in' },
   { q: 'Why does it say I am too far from the shop?', a: 'Your company only allows shop check-in near the shop\'s saved location. Go to the shop, or ask your manager to correct the shop location.', roles: FIELD, k: 'geofence location distance gps far' },
   { q: 'How do I book an order?', a: 'Open Orders (My Orders) or Sales Visit, choose the customer, add products and quantities, then save or submit. Prices, discounts and schemes apply on their own.', k: 'new order booking sale' },
-  { q: 'How do I take a payment from a shop?', a: 'Open Payments & Collections (My Collections), choose the customer, enter the amount and mode, set it against their open invoices and save.', roles: ['COMPANY_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALESMAN'], k: 'collection receipt cash cheque upi money received' },
+  { q: 'How do I take a payment from a shop?', a: 'Open Payments & Collections (My Collections), choose the customer, enter the amount and mode, set it against their open invoices and save.', roles: ['COMPANY_ADMIN', 'MANAGER', 'ACCOUNTANT', 'SALESMAN'], k: 'collection receipt cash cheque upi mpesa m-pesa money received' },
   { q: 'Why can\'t I change the price?', a: 'A price cannot go above the product\'s MRP, some roles cannot change prices at all, and your admin may have set a limit on how much discount you can give. Ask your manager if the price looks wrong.', k: 'rate edit price mrp' },
   { q: 'Why does it say I can give at most some % discount?', a: 'Your admin has set a limit on the discount you can type by hand. A price typed below the price list counts as a discount too. Keep within it, or ask someone with a higher limit to book it.', k: 'discount limit percent maximum refused price cut' },
   { q: 'Why can\'t I change the tax rate on a line?', a: 'The tax rate comes from the product. Ask your admin to correct it on the product if it is wrong.', k: 'gst vat tax percent rate' },

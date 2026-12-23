@@ -27,6 +27,7 @@ import { toPlain, loadDoc, refOrNull, dateOrNull, scopeIds } from './_helpers.js
 import { nextExpenseNumber } from '../../services/fieldForceService.js';
 import { notifyUsers, notifyPermission } from '../../services/notifyService.js';
 import { companyToday, tzOf } from '../../utils/companyTime.js';
+import { assertPaymentMode } from '../../utils/paymentModes.js';
 
 /**
  * Phase 7 - Expense claims controller.
@@ -542,6 +543,8 @@ export const markPaid = asyncHandler(async (req, res) => {
   if (doc.paidFromCash) {
     throw new ConflictError("This was paid from the van's cash - it is settled when that day's cashout is approved", 'PAID_FROM_CASH');
   }
+
+  assertPaymentMode(req, req.body?.paymentMode, { field: 'paymentMode', kept: [doc.paymentMode] });
 
   doc.status = EXPENSE_STATUS.PAID;
   doc.paidAt = dateOrNull(req.body?.paidAt) || new Date();

@@ -51,12 +51,12 @@ import {
   openPaymentPdf,
   paymentActionsFor,
   paymentModeLabel,
+  paymentModesFor,
   statusLabel,
 } from '@/components/company/payment-shared';
 import { todayInput } from '@/components/company/form-utils';
 
 const STATUS_OPTIONS = ['', ...PAYMENT_STATUSES];
-const MODE_OPTIONS = ['', ...PAYMENT_MODES];
 
 
 export default function Payments() {
@@ -352,7 +352,7 @@ export default function Payments() {
               className="w-44"
               aria-label="Filter by mode"
             >
-              {MODE_OPTIONS.map((value) => (
+              {['', ...paymentModesFor(PAYMENT_MODES, company?.country, [mode])].map((value) => (
                 <option key={value || 'all'} value={value}>
                   {value ? paymentModeLabel(value) : 'All modes'}
                 </option>

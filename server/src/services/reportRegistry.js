@@ -27,6 +27,7 @@ import Scheme from '../models/Scheme.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 import { lateMovementIds } from './yearCloseService.js';
 import { CUSTOMER_LEGS, SUPPLIER_LEGS } from './ledgerService.js';
+import { nonCashText, paymentModeText } from '../utils/paymentModes.js';
 
 /**
  * Report registry: every printable report in one place.
@@ -262,7 +263,7 @@ const receiptRegister = {
       date: d.paymentDate,
       docNo: d.paymentNo,
       party: d.customerName,
-      mode: String(d.mode || '').replace(/_/g, ' '),
+      mode: paymentModeText(d.mode),
       reference: d.reference || '',
       collector: collectors.get(String(d.collectedBy)) || '',
       amount: d.amount,
@@ -554,7 +555,7 @@ const supplierPaymentRegister = {
       date: d.paymentDate,
       docNo: d.paymentNo,
       party: d.supplierName,
-      mode: String(d.mode || '').replace(/_/g, ' '),
+      mode: paymentModeText(d.mode),
       reference: d.reference,
       bills: (d.allocations || []).map((a) => a.billNo).join(', '),
       amount: d.amount,
@@ -2488,7 +2489,7 @@ const cashFlow = {
     const columns = [
       col('period', groupBy === 'month' ? 'Month' : groupBy === 'day' ? 'Day' : 'Week'),
       col('cashIn', 'Received in cash', 'money'),
-      col('bankIn', 'Received in bank / UPI / cheque', 'money'),
+      col('bankIn', `Received by ${nonCashText(ctx.company?.address?.country).replace(/^C/, 'c')}`, 'money'),
       { ...col('moneyIn', 'Money in', 'money'), tone: 'in' },
       col('suppliers', 'Paid to suppliers', 'money'),
       ...(withExpenses ? [col('expenses', 'Expenses paid', 'money')] : []),
@@ -3104,7 +3105,7 @@ const salesmanCash = {
       col('sales', 'Sales', 'money'),
       col('unpaid', 'Sold on credit (still due)', 'money'),
       { ...col('cash', 'Cash collected', 'money'), tone: 'in' },
-      col('other', 'UPI / cheque / bank', 'money'),
+      col('other', nonCashText(ctx.company?.address?.country), 'money'),
       col('approved', 'Expenses from cash - approved', 'money'),
       col('pending', 'Expenses waiting', 'money'),
       col('rejected', 'Expenses rejected', 'money'),
@@ -3124,7 +3125,7 @@ const salesmanCash = {
     ];
     return finish(columns, out, {
       summary,
-      note: 'To hand over = cash collected - expenses paid from it (approved or waiting). A rejected expense stays in the hand-over. Still with salesman = to hand over while the cashout is not approved, or the shortfall of an approved one. UPI / cheque / bank go straight to the company and are not handed over.',
+      note: `To hand over = cash collected - expenses paid from it (approved or waiting). A rejected expense stays in the hand-over. Still with salesman = to hand over while the cashout is not approved, or the shortfall of an approved one. ${nonCashText(ctx.company?.address?.country)} go straight to the company and are not handed over.`,
     });
   },
 };

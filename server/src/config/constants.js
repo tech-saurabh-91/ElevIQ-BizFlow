@@ -53,7 +53,7 @@ export const CUSTOMER_TYPES = Object.freeze(['RETAIL', 'WHOLESALE', 'DISTRIBUTOR
 
 export const UNIT_TYPES = Object.freeze(['BASE', 'ALT']);
 
-export const PAYMENT_MODES = Object.freeze(['CASH', 'UPI', 'CHEQUE', 'BANK_TRANSFER', 'CARD', 'OTHER']);
+export const PAYMENT_MODES = Object.freeze(['CASH', 'UPI', 'MPESA', 'CHEQUE', 'BANK_TRANSFER', 'CARD', 'OTHER']);
 
 export const PAYMENT_TERMS = Object.freeze(['IMMEDIATE', 'NET_7', 'NET_15', 'NET_30', 'NET_45', 'NET_60', 'CUSTOM']);
 

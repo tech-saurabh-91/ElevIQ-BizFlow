@@ -197,7 +197,8 @@ export const expenseActionsFor = (expense, can) => {
  *
  * `fields` describes the form controls; each entry is
  * `{ name, label, type, required, placeholder, options, hint }`. `type` is one
- * of `text | textarea | number | select`. The POST body is built from the
+ * of `text | textarea | number | select`. `label` and `required` may be
+ * functions of the values typed so far. The POST body is built from the
  * collected values (empty strings omitted).
  */
 function WorkflowDialog({
@@ -245,8 +246,10 @@ function WorkflowDialog({
 
   const err = mutation.error ? apiError(mutation.error) : null;
 
+  const of = (prop) => (typeof prop === 'function' ? prop(values) : prop);
+
   const invalid = fields.some((f) => {
-    if (!f.required) return false;
+    if (!of(f.required)) return false;
     const raw = values[f.name];
     if (f.type === 'number') return raw === undefined || raw === '' || Number.isNaN(Number(raw));
     return !raw || String(raw).trim().length < (f.minLength || 1);
@@ -319,7 +322,7 @@ function WorkflowDialog({
       <div className="space-y-3">
         {description && <p className="text-sm text-muted-foreground">{description}</p>}
         {fields.map((f) => (
-          <Field key={f.name} label={f.label} required={f.required} hint={f.hint}>
+          <Field key={f.name} label={of(f.label)} required={of(f.required)} hint={f.hint}>
             {renderField(f)}
           </Field>
         ))}

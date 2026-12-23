@@ -27,6 +27,7 @@ import { formatDate, formatMoney, formatNumber } from '@/utils/format';
 import { todayInput } from '@/components/company/form-utils';
 import { cn } from '@/utils/cn';
 import { useTaxLabels } from '@/hooks/useLocations';
+import { paymentModeLabel } from '@/lib/paymentModes';
 
 /**
  * Supplier bills: the supplier's tax invoice for goods received on GRNs.
@@ -508,7 +509,7 @@ export function BillDetailDialog({ id, onClose, money , asPage = false }) {
               {bill.payments.map((p) => (
                 <p key={p.id} className="flex justify-between text-muted-foreground">
                   <span>
-                    {p.paymentNo} · {formatDate(p.paymentDate)} · {p.mode.replace(/_/g, ' ')}
+                    {p.paymentNo} · {formatDate(p.paymentDate)} · {paymentModeLabel(p.mode)}
                     {p.reference ? ` · ${p.reference}` : ''}
                   </span>
                   <span className="tabular-nums">{money(p.amount)}</span>

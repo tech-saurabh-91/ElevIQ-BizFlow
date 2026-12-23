@@ -45,6 +45,7 @@ import {
   DonutChart,
 } from '@/components/company/report-charts';
 import { todayInput } from '@/components/company/form-utils';
+import { paymentModeLabel } from '@/lib/paymentModes';
 
 /**
  * Phase 8 - Reports.
@@ -283,7 +284,7 @@ function SalesTab({ params, money }) {
           <BarList data={data.bySalesman || []} labelKey="name" valueKey="value" formatValue={(v) => money(v)} height={260} />
         </ChartCard>
         <ChartCard title="Payment modes" hint="Share of invoiced value">
-          <DonutChart data={data.byPaymentMode || []} nameKey="mode" valueKey="value" formatValue={(v) => money(v)} centerLabel="Invoiced" centerValue={money(s.total)} height={260} />
+          <DonutChart data={(data.byPaymentMode || []).map((m) => ({ ...m, mode: paymentModeLabel(m.mode) }))} nameKey="mode" valueKey="value" formatValue={(v) => money(v)} centerLabel="Invoiced" centerValue={money(s.total)} height={260} />
         </ChartCard>
         <ChartCard title="Top products" hint="By line value">
           <BarList data={data.byProduct || []} labelKey="name" valueKey="value" formatValue={(v) => money(v)} height={260} />
@@ -397,7 +398,7 @@ function CollectionsTab({ params, money }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard title="By payment mode" hint="Share of money received">
-          <DonutChart data={data.byMode || []} nameKey="mode" valueKey="value" formatValue={(v) => money(v)} centerLabel="Received" centerValue={money(s.total)} height={260} />
+          <DonutChart data={(data.byMode || []).map((m) => ({ ...m, mode: paymentModeLabel(m.mode) }))} nameKey="mode" valueKey="value" formatValue={(v) => money(v)} centerLabel="Received" centerValue={money(s.total)} height={260} />
         </ChartCard>
         <ChartCard title="By collector" hint="Who brought the money in">
           <BarList data={data.byCollector || []} labelKey="name" valueKey="value" formatValue={(v) => money(v)} height={260} />

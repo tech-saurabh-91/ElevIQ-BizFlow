@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { paginationSchema, objectIdSchema, notFutureDate } from '../middlewares/validate.js';
+import { paginationSchema, objectIdSchema, notFutureDate, REFERENCE_NEEDED } from '../middlewares/validate.js';
 import {
   ATTENDANCE_STATUS_LIST,
   EXPENSE_CATEGORIES,
@@ -226,6 +226,10 @@ export const expensePaySchema = z.object({
   paymentReference: softString(100),
   paidAt: optionalDate,
   note: softString(500),
+}).superRefine((v, ctx) => {
+  if (v.paymentMode === 'MPESA' && !v.paymentReference) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['paymentReference'], message: REFERENCE_NEEDED.MPESA });
+  }
 });
 
 export const expenseListQuerySchema = paginationSchema.extend({

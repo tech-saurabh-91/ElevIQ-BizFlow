@@ -13,6 +13,7 @@ import User from '../models/User.js';
 import Expense from '../models/Expense.js';
 import VanDayClose from '../models/VanDayClose.js';
 import { NotFoundError } from '../utils/errors.js';
+import { paymentModeText } from '../utils/paymentModes.js';
 import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 
 /**
@@ -41,7 +42,6 @@ import { startOfDay, dayKey, DEFAULT_TZ } from './fieldForceService.js';
 const r2 = (n) => Math.round(Number(n || 0) * 100) / 100;
 const oid = (id) => new mongoose.Types.ObjectId(String(id));
 const LIVE_INVOICE = ['ISSUED', 'PARTIALLY_PAID', 'PAID', 'OVERDUE'];
-const modeText = (m) => String(m || '').replace(/_/g, ' ');
 
 /** The documents that move a party's balance; `sign` +1 raises it, -1 lowers it. */
 export const CUSTOMER_LEGS = [
@@ -74,7 +74,7 @@ export const CUSTOMER_LEGS = [
         amount: d.amountApplied ?? d.amount,
         advance: advance > 0 ? advance : 0,
         narration: [
-          modeText(d.mode),
+          paymentModeText(d.mode),
           d.reference,
           advance > 0 ? `${advance.toFixed(2)} kept as advance` : '',
         ]
@@ -96,7 +96,7 @@ export const CUSTOMER_LEGS = [
     row: (d) => ({
       no: d.creditNoteNo,
       amount: d.total,
-      narration: [d.invoiceNo ? `Against ${d.invoiceNo}` : '', modeText(d.reason)]
+      narration: [d.invoiceNo ? `Against ${d.invoiceNo}` : '', String(d.reason || '').replace(/_/g, ' ')]
         .filter(Boolean)
         .join(' · '),
     }),
@@ -133,7 +133,7 @@ export const SUPPLIER_LEGS = [
     row: (d) => ({
       no: d.paymentNo,
       amount: d.amount,
-      narration: [modeText(d.mode), d.reference].filter(Boolean).join(' · '),
+      narration: [paymentModeText(d.mode), d.reference].filter(Boolean).join(' · '),
     }),
   },
   {
@@ -193,7 +193,7 @@ export const EMPLOYEE_LEGS = [
       amount: claimAmount(d),
       narration: d.paidFromCash
         ? `Kept out of the van cash of ${d.vanDay}`
-        : [modeText(d.paymentMode), d.paymentReference].filter(Boolean).join(' · '),
+        : [paymentModeText(d.paymentMode), d.paymentReference].filter(Boolean).join(' · '),
     }),
   },
   {

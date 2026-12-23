@@ -21,7 +21,9 @@ import {
   PAYMENT_STATUS_LIST,
   PAYMENT_MODES,
 } from '../../config/constants.js';
-import { AppError, BadRequestError, ConflictError, ErrorCodes } from '../../utils/errors.js';
+import { AppError, BadRequestError, ConflictError, ErrorCodes, ValidationError } from '../../utils/errors.js';
+import { assertPaymentMode, paymentModesFor, paymentModeText } from '../../utils/paymentModes.js';
+import { REFERENCE_NEEDED } from '../../middlewares/validate.js';
 import { toPlain, loadDoc, refOrNull, dateOrNull, scopeIds } from './_helpers.js';
 import { PAYMENT_REASONS } from '../../models/Payment.js';
 import {
@@ -316,6 +318,7 @@ export const get = asyncHandler(async (req, res) => {
 export const create = asyncHandler(async (req, res) => {
   const settings = await settingsOf(req);
   const payload = { ...req.body };
+  assertPaymentMode(req, payload.mode);
 
   const customer = await Customer.findById(payload.customerId);
   if (!customer) throw new BadRequestError('Customer not found', 'INVALID_REFERENCE');
@@ -379,6 +382,15 @@ export const update = asyncHandler(async (req, res) => {
   const before = toPlain(payment);
   const payload = { ...req.body };
   delete payload.receive;
+
+  assertPaymentMode(req, payload.mode, { kept: [payment.mode] });
+  // Checked against the saved draft: an edit may send the mode without its reference.
+  if (payload.mode !== undefined || payload.reference !== undefined) {
+    const message = REFERENCE_NEEDED[payload.mode ?? payment.mode];
+    if (message && !String(payload.reference ?? payment.reference ?? '').trim()) {
+      throw new ValidationError(message, [{ field: 'reference', message, location: 'body' }]);
+    }
+  }
 
   if (payload.amount !== undefined) payment.amount = round2(payload.amount);
   if (payload.paymentDate !== undefined) payment.paymentDate = dateOrNull(payload.paymentDate) || payment.paymentDate;
@@ -531,7 +543,7 @@ export const formOptions = asyncHandler(async (req, res) => {
         customerId: String(i.customerId),
       })),
       reasons: PAYMENT_REASONS,
-      modes: PAYMENT_MODES,
+      modes: paymentModesFor(PAYMENT_MODES, req.company?.address?.country),
       settings: {
         currency: settings?.currency || 'INR',
         currencySymbol: settings?.currencySymbol || '₹',
@@ -670,7 +682,7 @@ export const pdf = asyncHandler(async (req, res) => {
     meta: [
       ['Receipt No.', payment.paymentNo || 'DRAFT'],
       ['Date', dateText(payment.paymentDate)],
-      ['Mode', String(payment.mode || '').replace(/_/g, ' ')],
+      ['Mode', paymentModeText(payment.mode)],
       ['Reference', payment.reference],
       ['Bank', payment.bankName],
       ['Cheque date', dateText(payment.chequeDate)],

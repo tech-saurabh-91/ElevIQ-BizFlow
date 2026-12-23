@@ -35,6 +35,7 @@ export const PAYMENT_MODES = [
   'CASH',
   'CREDIT',
   'UPI',
+  'MPESA',
   'CHEQUE',
   'BANK_TRANSFER',
   'CARD',
@@ -49,13 +50,7 @@ export const statusLabel = (status) => titleCase(status || '');
 export const paymentTermLabel = (term) =>
   term === 'IMMEDIATE' ? 'Immediate' : term === 'CUSTOM' ? 'Custom' : String(term || '').replace('NET_', 'Net ');
 
-export const paymentModeLabel = (mode) =>
-  mode === 'UPI'
-    ? 'UPI'
-    : String(mode || '')
-    .replace(/_/g, ' ')
-    .toLowerCase()
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+export { paymentModeLabel, paymentModesFor } from '@/lib/paymentModes';
 
 export const orderIdOf = (value) =>
   value && typeof value === 'object' ? value.id || value._id || '' : value || '';
